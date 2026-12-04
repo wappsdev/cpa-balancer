@@ -613,16 +613,15 @@ fix (log in again). It does not repeat at each poll. The mark is kept in the sta
 restart does not repeat it either. When the login works again the mark is cleared, so a later
 failure alerts again. A send that fails is tried again at the next poll. A cooldown never alerts.
 
-The alert channels come from CPA's environment, read once when the plugin loads. A URL is a secret:
-the balancer never logs it and the repository holds none.
+The alert goes to a Discord webhook, whose URL comes from CPA's environment and is read once when the
+plugin loads. The URL is a secret: the balancer never logs it and the repository holds none.
 
-| Variable | Channel |
+| Variable | Meaning |
 |---|---|
 | `CPA_BALANCER_DISCORD_WEBHOOK_URL` | A Discord webhook (channel settings, Integrations, Webhooks). |
-| `CPA_BALANCER_PUSH_URL` | Optional. An [ntfy](https://ntfy.sh) topic URL; the ntfy app on the phone shows the push. |
 
-With neither set, alerts are off and the balancer logs that once. CPA is started by
-`brew services` (a launchd job), which does not read your shell profile. Set the variables in the
+Without it, alerts are off and the balancer logs that once. CPA is started by
+`brew services` (a launchd job), which does not read your shell profile. Set the variable in the
 job's property list under `EnvironmentVariables` (`~/Library/LaunchAgents/homebrew.mxcl.cliproxyapi.plist`),
 then `brew services restart cliproxyapi`. Homebrew rewrites that file when the service is
 re-registered (for example after an upgrade), so check it after one.
