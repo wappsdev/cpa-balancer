@@ -593,6 +593,40 @@ same as those fields. A method not present has only its `name` and `reason` (`le
 work in the last 5 h`). With no measured pace (each window's average) `by_method` is absent. The
 page shows them in a table under the outlook, a method not present as `—` with its reason.
 
+## Why CPA holds an account back, and login alerts
+
+CPA's `unavailable` flag covers a refused login, a cooldown and a quota error alike. The page and the
+`eligibility` text in `/status` say which one it is, from CPA's own auth-file fields (`status_message`,
+`next_retry_after`, `disabled`). `unavailable_reason` in each account of `/status` holds the same text.
+
+| CPA says | The page shows |
+|---|---|
+| `disabled: true` | `disabled in CPA` (only this one is called disabled) |
+| status message `invalid grant`, `invalid_grant` | `needs a new login (refresh token refused)` |
+| status message `unauthorized` | `needs a new login (rejected as unauthorized)` |
+| status message `token expired` | `token expired and CPA could not refresh it` |
+| `next_retry_after` in the future | `cooldown until 15:30 (quota exhausted)`; the date is added when it is not today |
+| anything else | `unavailable in CPA`, with CPA's message in brackets |
+
+When a login fails (the first two rows), the balancer tells you once, naming the account and the
+fix (log in again). It does not repeat at each poll. The mark is kept in the state file, so a CPA
+restart does not repeat it either. When the login works again the mark is cleared, so a later
+failure alerts again. A send that fails is tried again at the next poll. A cooldown never alerts.
+
+The alert channels come from CPA's environment, read once when the plugin loads. A URL is a secret:
+the balancer never logs it and the repository holds none.
+
+| Variable | Channel |
+|---|---|
+| `CPA_BALANCER_DISCORD_WEBHOOK_URL` | A Discord webhook (channel settings, Integrations, Webhooks). |
+| `CPA_BALANCER_PUSH_URL` | Optional. An [ntfy](https://ntfy.sh) topic URL; the ntfy app on the phone shows the push. |
+
+With neither set, alerts are off and the balancer logs that once. CPA is started by
+`brew services` (a launchd job), which does not read your shell profile. Set the variables in the
+job's property list under `EnvironmentVariables` (`~/Library/LaunchAgents/homebrew.mxcl.cliproxyapi.plist`),
+then `brew services restart cliproxyapi`. Homebrew rewrites that file when the service is
+re-registered (for example after an upgrade), so check it after one.
+
 ## Roll back
 
 Pause it on the page (or set `paused: true`) to hand every pick back to CPA's fill-first

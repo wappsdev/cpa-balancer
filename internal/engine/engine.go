@@ -12,6 +12,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	"github.com/wappsdev/cpa-balancer/internal/affinity"
+	"github.com/wappsdev/cpa-balancer/internal/alert"
 	"github.com/wappsdev/cpa-balancer/internal/anchor"
 	"github.com/wappsdev/cpa-balancer/internal/config"
 	"github.com/wappsdev/cpa-balancer/internal/history"
@@ -33,7 +34,9 @@ type Host interface {
 type credential struct {
 	index       string
 	unavailable bool
-	disabled    bool // switched off by hand, as opposed to cooled down
+	disabled    bool   // switched off by hand, as opposed to cooled down
+	why         string // CPA's reason for holding it back, in words; "" while available
+	loginFailed bool   // the reason is a refused login, which only the owner can fix
 }
 
 type Engine struct {
@@ -47,6 +50,7 @@ type Engine struct {
 	st          *state.State
 	credentials map[string]credential // auth file -> host view
 	snaps       map[string]policy.Snapshot
+	notifier    alert.Notifier // tells the owner about a failed login; nil: alerts are off
 	decision    policy.Decision
 	switchedTo  map[string]bool // accounts that became active since the last tick, to probe if stale
 	dirty       bool
@@ -108,7 +112,7 @@ func (e *Engine) recompute(now time.Time) {
 		if acc.NoFable {
 			delete(readings, quota.Fable)
 		}
-		snaps[a.AuthFile] = policy.Snapshot{Readings: readings, Unavailable: e.credentials[a.AuthFile].unavailable, NoFiveHour: acc.NoFiveHour,
+		snaps[a.AuthFile] = policy.Snapshot{Readings: readings, Unavailable: e.credentials[a.AuthFile].unavailable, Why: e.credentials[a.AuthFile].why, NoFiveHour: acc.NoFiveHour,
 			Weight: probe.WeightOf(acc.Plan.Name)}
 	}
 	for name, snap := range snaps {
@@ -272,15 +276,18 @@ func (e *Engine) refreshCredentials() {
 		e.host.Log("warn", "cpa-balancer: auth list failed: "+err.Error())
 		return
 	}
+	now := e.now()
 	creds := map[string]credential{}
 	for _, f := range files {
 		if e.cfg.Managed(f.ID) {
-			creds[f.ID] = credential{index: f.AuthIndex, unavailable: f.Disabled || f.Unavailable, disabled: f.Disabled}
+			why, loginFailed := describeUnavailable(f, now)
+			creds[f.ID] = credential{index: f.AuthIndex, unavailable: f.Disabled || f.Unavailable, disabled: f.Disabled, why: why, loginFailed: loginFailed}
 		}
 	}
 	e.mu.Lock()
 	e.credentials = creds
 	e.mu.Unlock()
+	e.alertLogins()
 }
 
 // probeDue probes every due account (only those in onlySwitched when given); reports any success.

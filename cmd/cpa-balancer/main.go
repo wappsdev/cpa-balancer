@@ -32,6 +32,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"runtime/debug"
 	"sync"
@@ -40,6 +41,7 @@ import (
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
+	"github.com/wappsdev/cpa-balancer/internal/alert"
 	"github.com/wappsdev/cpa-balancer/internal/config"
 	"github.com/wappsdev/cpa-balancer/internal/engine"
 	"github.com/wappsdev/cpa-balancer/internal/history"
@@ -100,6 +102,10 @@ var (
 	stop       chan struct{}
 	host       hostClient
 )
+
+// alertNotifier reads the alert channels from CPA's environment once, at the first engine; nil when
+// none is set (it logs that once). Engines made by a later config change share it.
+var alertNotifier = sync.OnceValue(func() alert.Notifier { return alert.FromEnv(os.Getenv, host.Log) })
 
 func main() {}
 
@@ -316,6 +322,7 @@ func configure(req []byte) []byte {
 			transcript = filepath.Join(filepath.Dir(cfg.StatePath), transcripts.Dir)
 		}
 		e := engine.New(cfg, host, time.Now, recorder)
+		e.SetNotifier(alertNotifier())
 		previous := current
 		if previous != nil {
 			e.Inherit(previous) // a running session stays where it started across a config change

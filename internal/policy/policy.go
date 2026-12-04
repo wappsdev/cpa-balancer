@@ -18,6 +18,7 @@ var farFuture = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 type Snapshot struct {
 	Readings    quota.Readings
 	Unavailable bool
+	Why         string  // CPA's reason for holding the credential back, in words; "" when none is known
 	NoFiveHour  bool    // the plan has no 5-hour limit, so it has no window to start
 	Weight      float64 // the plan's size in Pro plans; 0 while unknown
 }
@@ -109,12 +110,17 @@ func Eligibility(a config.Account, s Snapshot, listed bool, b quota.Bucket, now 
 	if !listed {
 		return false, "not listed by CPA"
 	}
+	// Before the data check: a credential CPA holds back cannot be probed, so its data goes stale, and
+	// "no recent quota data" would hide the reason.
+	if s.Unavailable {
+		if s.Why == "" {
+			return false, "unavailable in CPA"
+		}
+		return false, s.Why
+	}
 	weekly, ok := s.Readings[b]
 	if !ok || weekly.ResetsAt == nil || now.Sub(weekly.ObservedAt) > th.Stale() {
 		return false, "no recent quota data"
-	}
-	if s.Unavailable {
-		return false, "disabled in CPA"
 	}
 	limit := th.FinalCap
 	if !releaseReserve {
