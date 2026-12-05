@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 const sid = "11111111-2222-3333-4444-555555555555"
@@ -56,6 +57,50 @@ func TestAffinityRejectsWhatItCannotUse(t *testing.T) {
 	} {
 		if _, err := Parse([]byte(minimal + "affinity:\n  " + block + "\n")); err == nil {
 			t.Errorf("%s: must be rejected", name)
+		}
+	}
+}
+
+func TestAnIdleSessionIsMovedAfterAnHourByDefault(t *testing.T) {
+	cfg, err := Parse([]byte(minimal))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Affinity.MoveIdle(); got != time.Hour {
+		t.Fatalf("move_idle_after defaults to 60m, got %v", got)
+	}
+}
+
+func TestMoveIdleAfterTakesADurationAndZeroOrEmptyTurnsItOff(t *testing.T) {
+	for block, want := range map[string]time.Duration{
+		"move_idle_after: 90m":     90 * time.Minute,
+		"move_idle_after: 2h30m":   150 * time.Minute,
+		"move_idle_after: \"0\"":   0,
+		"move_idle_after: 0":       0,
+		"move_idle_after: \"\"":    0,
+		"move_idle_after: \"0s\"":  0,
+		"move_idle_after: \"45s\"": 45 * time.Second,
+	} {
+		cfg, err := Parse([]byte(minimal + "affinity:\n  " + block + "\n"))
+		if err != nil {
+			t.Errorf("%s: %v", block, err)
+			continue
+		}
+		if got := cfg.Affinity.MoveIdle(); got != want {
+			t.Errorf("%s: got %v, want %v", block, got, want)
+		}
+	}
+}
+
+func TestMoveIdleAfterRejectsWhatIsNotADuration(t *testing.T) {
+	for _, block := range []string{
+		"move_idle_after: -5m",
+		"move_idle_after: soon",
+		"move_idle_after: 60",
+		"move_idle_after: \"1 hour\"",
+	} {
+		if _, err := Parse([]byte(minimal + "affinity:\n  " + block + "\n")); err == nil {
+			t.Errorf("%s: must be rejected", block)
 		}
 	}
 }

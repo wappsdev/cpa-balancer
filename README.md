@@ -66,6 +66,7 @@ The config lives in CPA's config file under `plugins.configs.cpa-balancer`:
             projects_dir: ~/.claude/projects   # Claude Code's projects directory
             folder_pins: {my-folder: claude-xxxxxxxx-first@example.com.json}   # optional
             session_pins: {<main session id>: claude-xxxxxxxx-second@example.com.json}   # optional
+            move_idle_after: 60m   # a session idle for longer is placed again at its next request; "0" turns it off
           fill:
             enabled: true        # false: a new project goes to the account with the most room, as before
             min_room: 10         # percent of the weekly window under the cap; less is not a fill target
@@ -412,14 +413,24 @@ buckets, in `apply` mode and not paused; `shadow` and paused hand every pick to 
   An account with no fresh reading is never usable, and an estimate the balancer makes after a
   reset (a fresh week at 0 %, until a real reading comes) does not count as a real reading.
   Accounts that reset within the same minute tie, and the balancing rule below decides between
-  them; with no account above `fill.min_room` the balancing rule places the project. A running session is never moved by fill, since that would cost
-  its prompt cache: it keeps the account it started on until that account is full (a subagent
-  follows its main session). A request the account cannot take now (5-hour cap, cooldown) takes a
-  detour, as below. Where each running session started is kept in memory (500 sessions) and is
-  handed to the new engine on a config change; after a CPA restart a session counts as new. The
-  page says `fill: resets in Xh with Y% room` for a placement by fill, as it was at that moment, and
-  `running session: stays where it started` for a session whose project has moved on. Extra models
-  are not touched by fill. With fill off, the rules below are the whole story.
+  them; with no account above `fill.min_room` the balancing rule places the project. A running
+  session is not moved by fill while its prompt cache lives, since that would cost the cache: it keeps
+  the account it started on until that account is full, or until it has been idle for longer than
+  `affinity.move_idle_after` (`60m` by default). The prompt cache expires after idle time (Claude
+  Code asks for at most a 1-hour cache), so a session that sent no request for that long is placed
+  again at its next request, as if it were new: session pin, folder pin, fill, home, with the same
+  rules. This keeps a session that runs for days from holding an account whose week resets later
+  while the earlier-resetting account's week goes unused. `"0"` or an empty value turns the rule
+  off; a negative or unreadable value is refused like any invalid config. A pinned session or
+  folder is not affected, and a subagent never moves on its own: it follows its main session, and
+  its requests count as the session's activity. A request the account cannot take now (5-hour cap,
+  cooldown) takes a detour, as below. Where each running session started, and when it last sent a
+  request, is kept in memory (500 sessions) and is handed to the new engine on a config change;
+  after a CPA restart a session counts as new. The page says `fill: resets in Xh with Y% room` for a
+  placement by fill, as it was at that moment, `running session: stays where it started` for a
+  session whose project has moved on, and `idle 2h 10m, placed again: ` before the reason of a
+  session the idle rule moved to another account (`idle_seconds` in `/status`). Extra models are
+  not touched by fill. With fill off, the rules below are the whole story.
 - **Stay until full.** With fill off, a project stays on its home account until that account reaches its weekly cap,
   the cap in force from `thresholds` and the account's reserve (the same cap the balancer switches on).
   Only a fresh weekly reading at or over the cap is "full". A 5-hour cap, a CPA cooldown, stale data
@@ -452,8 +463,8 @@ buckets, in `apply` mode and not paused; `shadow` and paused hand every pick to 
   reading counts as having no room. With no account to go to, the projects stay. The log says how
   many moved, never which. With fill on, the plan uses fill's order: a project moves only onto a
   usable account whose reset comes first, with the same `fill.min_room` floor, so a plan never
-  undoes fill. Running sessions stay where they started; the sessions that start after Apply use the
-  new homes.
+  undoes fill. Running sessions stay where they started until they are idle for longer than
+  `affinity.move_idle_after` (see Fill); the sessions that start after Apply use the new homes.
 - **Pins.** A folder pin and a session pin (a main session's id; its subagents follow it) hold until the
   pinned account is full or held back. Then the request falls back like any other (with fill on, to
   the first reset with room, in fill's order), and the page says so; the pin returns when the
@@ -467,7 +478,8 @@ buckets, in `apply` mode and not paused; `shadow` and paused hand every pick to 
 The Sessions card shows a project's account and why (its `folder pin`, else its `project home`, and
 whether that account is full), and a session's account and why: `project home`, `folder pin`,
 `session pin`, `fallback after cap`, `folder pin: account full, fallback`, `session pin: account
-full, fallback` or `no project`. Each project row and each main-session row has an account choice:
+full, fallback` or `no project`; with fill on also `fill: resets in Xh with Y% room`, `running
+session: stays where it started`, and `idle 2h 10m, placed again: ...` for a session the idle rule moved. Each project row and each main-session row has an account choice:
 `no pin` or one account. Choosing an account sets the folder pin or the session pin (the `/pin`
 route) at once, and `no pin` clears it, so the choice always shows which pin is active. A pin set in
 the config is shown and cannot be changed there. A pin on a folder or a session the window does not

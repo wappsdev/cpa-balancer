@@ -87,6 +87,27 @@ type Affinity struct {
 	FolderPins map[string]string `yaml:"folder_pins,omitempty" json:"folder_pins,omitempty"`
 	// SessionPins maps a main session's id to the auth file of its account; its subagents follow it.
 	SessionPins map[string]string `yaml:"session_pins,omitempty" json:"session_pins,omitempty"`
+	// MoveIdleAfter is a Go duration ("60m"). A running session that sent no request for longer is
+	// placed again at its next one, as a session that starts: its prompt cache has expired, so the
+	// move costs none. "0" or empty turns the rule off.
+	MoveIdleAfter string `yaml:"move_idle_after" json:"move_idle_after"`
+}
+
+// MoveIdle is MoveIdleAfter as a duration; 0 when the rule is off. Validate has checked it.
+func (a Affinity) MoveIdle() time.Duration {
+	d, _ := parseIdle(a.MoveIdleAfter)
+	return d
+}
+
+func parseIdle(s string) (time.Duration, error) {
+	if s == "" || s == "0" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("affinity.move_idle_after must be a duration such as 60m, or 0 to turn it off")
+	}
+	return d, nil
 }
 
 type Config struct {
@@ -127,7 +148,7 @@ func Default() Config {
 			MinDwellMinutes: 60, StaleHours: 6, FableWarn: 80,
 		},
 		Anchor:   Anchor{Enabled: true, Model: "claude-haiku-4-5-20251001", FallbackModel: "claude-sonnet-5-5"},
-		Affinity: Affinity{ProjectsDir: "~/.claude/projects"},
+		Affinity: Affinity{ProjectsDir: "~/.claude/projects", MoveIdleAfter: "60m"},
 		Fill:     Fill{Enabled: true, MinRoom: 10},
 	}
 }
@@ -246,6 +267,9 @@ func (c Config) validateAffinity() error {
 	a := c.Affinity
 	if a.ProjectsDir == "" {
 		return fmt.Errorf("affinity.projects_dir must not be empty")
+	}
+	if _, err := parseIdle(a.MoveIdleAfter); err != nil {
+		return err
 	}
 	if len(a.FolderPins) > MaxFolderPins {
 		return fmt.Errorf("affinity.folder_pins holds at most %d pins", MaxFolderPins)
