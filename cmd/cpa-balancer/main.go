@@ -105,7 +105,7 @@ var (
 
 // alertNotifier reads the alert channels from CPA's environment once, at the first engine; nil when
 // none is set (it logs that once). Engines made by a later config change share it.
-var alertNotifier = sync.OnceValue(func() alert.Notifier { return alert.FromEnv(os.Getenv, host.Log) })
+var alertNotifier = sync.OnceValue(func() alert.Notifier { return alert.FromEnv(os.Getenv, userHome(), host.Log) })
 
 func main() {}
 
@@ -536,4 +536,13 @@ func callHost(method string, payload []byte) ([]byte, error) {
 		return nil, fmt.Errorf("host call %s failed (rc=%d)", method, int(rc))
 	}
 	return raw, nil
+}
+
+// userHome is the home directory, or "" when it cannot be found (alerts then read only the env).
+func userHome() string {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return h
 }

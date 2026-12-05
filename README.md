@@ -625,18 +625,22 @@ fix (log in again). It does not repeat at each poll. The mark is kept in the sta
 restart does not repeat it either. When the login works again the mark is cleared, so a later
 failure alerts again. A send that fails is tried again at the next poll. A cooldown never alerts.
 
-The alert goes to a Discord webhook, whose URL comes from CPA's environment and is read once when the
-plugin loads. The URL is a secret: the balancer never logs it and the repository holds none.
+The alert goes to a Discord webhook. The URL is read once when the plugin loads, first from CPA's
+environment, then from a private file. The URL is a secret: the balancer never logs it and the
+repository holds none.
 
-| Variable | Meaning |
+| Source | Meaning |
 |---|---|
-| `CPA_BALANCER_DISCORD_WEBHOOK_URL` | A Discord webhook (channel settings, Integrations, Webhooks). |
+| `CPA_BALANCER_DISCORD_WEBHOOK_URL` | A Discord webhook URL in CPA's environment (wins when set). |
+| `~/.cli-proxy-api/cpa-balancer/discord-webhook` | The same URL on the first line of a file. It must be a regular file (not a symlink) of the user running CPA, at most 4 KiB, with mode 0600; anything else is refused with a log line that names the problem. |
 
-Without it, alerts are off and the balancer logs that once. CPA is started by
-`brew services` (a launchd job), which does not read your shell profile. Set the variable in the
-job's property list under `EnvironmentVariables` (`~/Library/LaunchAgents/homebrew.mxcl.cliproxyapi.plist`),
-then `brew services restart cliproxyapi`. Homebrew rewrites that file when the service is
-re-registered (for example after an upgrade), so check it after one.
+Prefer the file. CPA is started by `brew services` (a launchd job), which does not read your
+shell profile, and Homebrew regenerates the job's property list when the service is
+re-registered, so an `EnvironmentVariables` entry there can disappear. The file sits next to the
+balancer's state and survives restarts and upgrades. Write it without echoing the URL, for example
+`umask 077; printf %s "$URL" > ~/.cli-proxy-api/cpa-balancer/discord-webhook`, then
+`brew services restart cliproxyapi`. Without either source, alerts are off and the balancer logs
+that once.
 
 ## Roll back
 
