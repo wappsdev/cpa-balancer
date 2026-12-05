@@ -42,6 +42,10 @@ type SessionPick struct {
 	At      time.Time `json:"at"`
 	// Fill is what fill saw of the account when it placed the project (reason fill only).
 	Fill *state.Fill `json:"fill,omitempty"`
+	// IdleSeconds is how long the session sent no request before this one, when that made the
+	// balancer place it again and it landed on another account; 0 otherwise. The reason is then
+	// the rule that placed it (fill or the project's home).
+	IdleSeconds int64 `json:"idle_seconds,omitempty"`
 }
 
 type HomeView struct {
@@ -249,7 +253,7 @@ func (e *Engine) place(b quota.Bucket, id, root, folder, project string, candida
 		return resp
 	}
 	if pinned == "" && e.cfg.Fill.Enabled {
-		if home, why := e.sessionHome(root, project, candidates, now); home != "" && usable(home) {
+		if home, why, idle := e.sessionHome(root, project, id == root, candidates, now); home != "" && usable(home) {
 			reason := ReasonProject
 			if h := e.st.Affinity.Homes[project]; h == nil || h.Account != home {
 				reason = ReasonRunning
@@ -260,6 +264,7 @@ func (e *Engine) place(b quota.Bucket, id, root, folder, project string, candida
 			resp := use(home, reason)
 			p := e.picks[id]
 			p.Fill = why
+			p.IdleSeconds = int64(idle / time.Second)
 			e.picks[id] = p
 			return resp
 		}

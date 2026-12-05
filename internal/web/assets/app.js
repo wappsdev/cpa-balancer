@@ -653,7 +653,8 @@ function fillText(fill, at) {
 // Where a session's last request went and why.
 function placementText(pick, name) {
   if (!pick) return '<span class="faint">—</span>';
-  const why = pick.reason === "fill" && pick.fill ? fillText(pick.fill, pick.at) : reasonText(pick.reason);
+  const how = pick.reason === "fill" && pick.fill ? fillText(pick.fill, pick.at) : reasonText(pick.reason);
+  const why = pick.idle_seconds ? `idle ${span(pick.idle_seconds)}, placed again: ${how}` : how;
   return `<span class="chip${/fallback/.test(pick.reason) ? " warn" : ""}">${esc(name(pick.account))}</span> <span class="faint">${esc(why)}</span>`;
 }
 

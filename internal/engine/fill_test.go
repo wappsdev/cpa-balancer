@@ -7,10 +7,12 @@ import (
 	"github.com/wappsdev/cpa-balancer/internal/state"
 )
 
-// fillWorld has three accounts: W and X without a reserve (cap 99), G with the default one.
+// fillWorld has three accounts: W and X without a reserve (cap 99), G with the default one. The
+// idle rule is off, so that a test that lets hours pass tests fill alone (idle_test.go turns it on).
 func fillWorld(t *testing.T) *world {
 	w := newWorld(t, W, G, X)
 	w.cfg.Fill.Enabled = true
+	w.cfg.Affinity.MoveIdleAfter = "0"
 	return w
 }
 

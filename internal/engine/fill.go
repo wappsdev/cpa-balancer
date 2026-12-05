@@ -11,8 +11,10 @@ import (
 )
 
 // Fill spends each account's week before it resets: a session that starts without a pin goes to the
-// usable account whose weekly reset comes first. A running session is never moved by it (that would
-// cost its prompt cache); it keeps the account it started on until that account is full.
+// usable account whose weekly reset comes first. A running session is not moved by it (that would
+// cost its prompt cache); it keeps the account it started on until that account is full, or until
+// it has been idle for affinity.move_idle_after: its cache has expired by then, so it is placed
+// again at its next request, as a session that starts.
 
 // week is the length of a weekly window.
 const week = 7 * 24 * time.Hour
@@ -86,16 +88,34 @@ func (e *Engine) usableAccounts(offered map[string]bool, now time.Time) []string
 }
 
 // sessionHome is the account of a session of a project without a pin, under fill. A running session
-// keeps the account it started on until that account is full. A session that starts uses the
-// project's home while that account is usable and has not reset since the project was placed;
+// keeps the account it started on until that account is full, or until its main session has sent no
+// request for affinity.move_idle_after: then it is placed as a session that starts (see newSession).
+// A subagent only follows its main session, and its request counts as the session's activity. idle
+// is how long the session was idle when that placed it on another account, else 0. "" when there is
+// no account. Callers hold e.mu.
+func (e *Engine) sessionHome(root, project string, main bool, offered map[string]bool, now time.Time) (account string, why *state.Fill, idle time.Duration) {
+	var from string
+	if s, ok := e.starts[root]; ok && e.standing(s.account, quota.Main, now) != policy.Full {
+		since := now.Sub(s.at)
+		if limit := e.cfg.Affinity.MoveIdle(); !main || limit <= 0 || since <= limit {
+			e.startOn(root, s.account, now)
+			e.st.TouchHome(project, now)
+			return s.account, nil, 0
+		}
+		from, idle = s.account, since
+	}
+	account, why = e.newSession(root, project, offered, now)
+	if account == from {
+		idle = 0 // it was placed where it was: nothing moved
+	}
+	return account, why, idle
+}
+
+// newSession is the account of a session that starts, or is placed again. A session that starts uses
+// the project's home while that account is usable and has not reset since the project was placed;
 // otherwise fill places the project again, and why says what it saw. "" when there is no account.
 // Callers hold e.mu.
-func (e *Engine) sessionHome(root, project string, offered map[string]bool, now time.Time) (account string, why *state.Fill) {
-	if s, ok := e.starts[root]; ok && e.standing(s.account, quota.Main, now) != policy.Full {
-		e.startOn(root, s.account, now)
-		e.st.TouchHome(project, now)
-		return s.account, nil
-	}
+func (e *Engine) newSession(root, project string, offered map[string]bool, now time.Time) (account string, why *state.Fill) {
 	h := e.st.Affinity.Homes[project]
 	if h != nil && e.standing(h.Account, quota.Main, now) == policy.Usable && !e.pastReset(h) {
 		e.st.TouchHome(project, now)

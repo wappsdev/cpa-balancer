@@ -4,7 +4,7 @@ import { load } from './extract.mjs'
 
 const { fillText, placementText, homeText, reasonText, wasteHtml } = load({
   consts: ['esc', 'REASONS', 'reasonText'],
-  fns: ['fillText', 'placementText', 'homeInfo', 'homeText', 'wasteHtml'],
+  fns: ['span', 'fillText', 'placementText', 'homeInfo', 'homeText', 'wasteHtml'],
   returns: ['fillText', 'placementText', 'homeText', 'reasonText', 'wasteHtml'],
 })
 
@@ -18,6 +18,12 @@ check('fill says when the account resets and its room, as it was at the placemen
 check('a placement by fill says so', placementText({ account: 'b.json', reason: 'fill', at, fill }, name).includes('fill: resets in 10h with 11% room'))
 check('a placement by fill is not marked a fallback', !placementText({ account: 'b.json', reason: 'fill', at, fill }, name).includes('warn'))
 check('a running session that stays where it started is said in words', reasonText('running') !== 'running')
+check('an idle session placed again says how long it was idle, then why', (() => {
+  const t = placementText({ account: 'b.json', reason: 'fill', at, fill, idle_seconds: 7800 }, name)
+  return t.includes('idle 2h 10m, placed again: fill: resets in 10h with 11% room')
+})())
+check('an idle session placed again on its project home says so', placementText({ account: 'b.json', reason: 'project_home', at, idle_seconds: 4000 }, name).includes('idle 1h 6m, placed again: project home'))
+check('a pick that was not idle says nothing of idle time', !placementText({ account: 'b.json', reason: 'fill', at, fill }, name).includes('idle'))
 check('other reasons are unchanged', placementText({ account: 'b.json', reason: 'project_home', at }, name).includes('project home'))
 
 const aff = { folder_pins: [], homes: [{ project: '-work-alpha', account: 'b.json', since: at, fill }, { project: '-work-beta', account: 'a.json', since: at }] }
