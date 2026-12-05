@@ -27,9 +27,10 @@ type Account struct {
 	AnchorReading    *quota.Reading `json:"anchor_reading,omitempty"`
 	Plan             probe.Plan     `json:"plan,omitzero"` // empty until the profile was read
 	PlanCheckedAt    time.Time      `json:"plan_checked_at,omitzero"`
-	NoFiveHour       bool           `json:"no_five_hour,omitempty"` // the usage endpoint lists no 5-hour limit
-	NoFable          bool           `json:"no_fable,omitempty"`     // nor a Fable weekly limit
-	Resets           []Reset        `json:"resets,omitempty"`       // the last weekly resets seen, the oldest first
+	NoFiveHour       bool           `json:"no_five_hour,omitempty"`  // the usage endpoint lists no 5-hour limit
+	NoFable          bool           `json:"no_fable,omitempty"`      // nor a Fable weekly limit
+	Resets           []Reset        `json:"resets,omitempty"`        // the last weekly resets seen, the oldest first
+	LoginAlerted     bool           `json:"login_alerted,omitempty"` // the owner was told this login failed; cleared when it recovers
 }
 
 type Change struct {

@@ -370,3 +370,15 @@ func TestAnAccountHeldOnlyByItsFiveHourWindowReopensAtThatReset(t *testing.T) {
 		t.Fatalf("reopens %v with room %v", at, room)
 	}
 }
+
+func TestAnUnavailableAccountShowsCPAsReasonEvenWithoutQuotaData(t *testing.T) {
+	th := config.Default().Thresholds
+	s := Snapshot{Unavailable: true, Why: "needs a new login (refresh token refused)"}
+	if ok, why := Eligibility(config.Account{AuthFile: W}, s, true, quota.Main, now, th, false); ok || why != s.Why {
+		t.Fatalf("got %v %q", ok, why)
+	}
+	s.Why = ""
+	if _, why := Eligibility(config.Account{AuthFile: W}, s, true, quota.Main, now, th, false); why != "unavailable in CPA" {
+		t.Fatalf("got %q", why)
+	}
+}

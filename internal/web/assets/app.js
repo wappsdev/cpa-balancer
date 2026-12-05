@@ -170,6 +170,7 @@ function accountCard(a, v) {
       ${a.plan ? `<span class="chip">${esc({ max_20x: "Ultra", max_5x: "Max", pro: "Pro" }[a.plan] || a.plan)}</span>` : ""}
       ${a.extra_usage ? '<span class="chip">extra usage on</span>' : ""}
       ${a.listed ? "" : '<span class="chip bad">not listed by CPA</span>'}
+      ${a.unavailable_reason ? `<span class="chip bad">${esc(a.unavailable_reason)}</span>` : ""}
     </div>
     ${rows}
     ${accountProjectsHtml(a, v.affinity)}
