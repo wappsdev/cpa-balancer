@@ -33,4 +33,6 @@ build-import:
 # CPA loads the library at startup; restart it after installing.
 install: build
 	mkdir -p $(PLUGIN_DIR)
-	cp dist/cpa-balancer.dylib $(PLUGIN_DIR)/cpa-balancer.dylib
+	# Copy beside, then rename: a running CPA keeps its mapped file, and a cp over it in place can crash it.
+	cp dist/cpa-balancer.dylib $(PLUGIN_DIR)/cpa-balancer.dylib.new
+	mv -f $(PLUGIN_DIR)/cpa-balancer.dylib.new $(PLUGIN_DIR)/cpa-balancer.dylib
