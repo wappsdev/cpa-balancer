@@ -97,7 +97,14 @@ func (e *Engine) pickPinned(m config.ExtraModel, req pluginapi.SchedulerPickRequ
 	_, root := affinity.SessionID(req.Options.Headers)
 	key := root + "\x00" + m.ID
 	prefer := e.preferredPin(m, root, folder, project, b, candidates, now)
-	if s, ok := e.pinStarts[key]; ok && root != "" && slices.Contains(m.Accounts, s.account) {
+	s, ok := e.pinStarts[key]
+	// As on the normal path, a session idle for longer than affinity.move_idle_after is placed again
+	// (its prompt cache has expired), and a usable pin outranks where a running session started.
+	if limit := e.cfg.Affinity.MoveIdle(); ok && limit > 0 && now.Sub(s.at) > limit {
+		delete(e.pinStarts, key)
+		ok = false
+	}
+	if ok && prefer == "" && root != "" && slices.Contains(m.Accounts, s.account) {
 		switch {
 		case candidates[s.account] && e.pinTier(s.account, b, now) == 1:
 			e.startIn(&e.pinStarts, key, s.account, now)

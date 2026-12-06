@@ -128,7 +128,7 @@ func TestASessionPinThatCannotTakeTheRequestDoesNotPassItToTheFolderPin(t *testi
 	}
 }
 
-func TestASessionStaysOnItsAccountWhenItsFolderPinBecomesUsable(t *testing.T) {
+func TestARunningSessionMovesToItsFolderPinWhenThePinBecomesUsable(t *testing.T) {
 	w := folderPinWorld(t)
 	w.use(W, 99, 140, 0)
 	w.pinFolder("-work-alpha", W)
@@ -136,8 +136,8 @@ func TestASessionStaysOnItsAccountWhenItsFolderPinBecomesUsable(t *testing.T) {
 		t.Fatalf("setup: the pin is full, the session starts on X, got %q", got)
 	}
 	w.use(W, 10, 140, 0)
-	if got := w.pinnedPick(1); got != X {
-		t.Fatalf("the session keeps its account and its prompt cache, got %q", got)
+	if got := w.pinnedPick(1); got != W {
+		t.Fatalf("as on the normal path a usable pin outranks where the session started, got %q", got)
 	}
 	if got := w.pinnedPick(2); got != W {
 		t.Fatalf("a session that starts now goes to the pin, got %q", got)
@@ -182,8 +182,8 @@ func TestADetourFromAnAccountThatIsHeldBackForAWhileGoesToTheFolderPin(t *testin
 		t.Fatalf("the detour goes to the folder's pin, got %q", got)
 	}
 	w.use(X, 80, 20, 5)
-	if got := w.pinnedPick(1); got != X {
-		t.Fatalf("then the session is back on X, got %q", got)
+	if got := w.pinnedPick(1); got != W {
+		t.Fatalf("X is usable again, but a usable pin outranks where the session started, got %q", got)
 	}
 }
 
@@ -248,5 +248,23 @@ func TestTheFolderPinDoesNotMoveAnExtraModelRequestWhilePausedOrInShadowMode(t *
 		if got := w.pinnedPick(1); got != X {
 			t.Fatalf("paused %v, mode %s: the placement rules are off, got %q", w.cfg.Paused, w.cfg.Mode, got)
 		}
+	}
+}
+
+func TestAnIdleSessionIsPlacedAgainOnThePinnedPath(t *testing.T) {
+	w := folderPinWorld(t)
+	if got := w.pinnedPick(1); got != X {
+		t.Fatalf("setup: the session starts on the first reset, X, got %q", got)
+	}
+	w.use(W, 10, 10, 0) // W now resets first
+	if got := w.pinnedPick(1); got != X {
+		t.Fatalf("a busy session keeps its account and its prompt cache, got %q", got)
+	}
+	w.clock.t = w.clock.t.Add(61 * time.Minute) // longer than the default move_idle_after (60m)
+	w.use(W, 10, 9, 0)
+	w.use(G, 52, 89, 0)
+	w.use(X, 80, 19, 0)
+	if got := w.pinnedPick(1); got != W {
+		t.Fatalf("a session idle for longer than move_idle_after is placed again, got %q", got)
 	}
 }

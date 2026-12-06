@@ -117,11 +117,10 @@ A Claude Mythos model that CPA's catalog does not have can be served through cho
   It applies the same way to a request pinned by `advisor_pin`, within the advisor model's accounts.
 - A main session stays on the account it started on (its prompt cache is there) until that
   account is full. A request that account cannot take for a passing reason (a 5-hour cap, a
-  cooldown) goes to the next account; the session then returns. The pin above decides only where
-  a session starts, where it moves to when its account is full, and where such a detour goes: a
-  session that already uses an account of the set stays on it while that account is usable, even
-  if the pin names another account that is usable too. A session that starts while its pinned
-  account is out stays where it started when the pinned account comes back.
+  cooldown) goes to the next account; the session then returns. Two things move a running session,
+  as on the normal path: a usable pin that names another account of the set (the pin outranks
+  where the session started; the move costs one prompt-cache rebuild), and `affinity.move_idle_after`
+  (a session idle for longer is placed again as if it started).
 - The scheduler matches the model name the way CPA routes it: spaces around it, letter case, a
   thinking suffix such as `(high)`, an auth prefix and a `[1m]` marker do not escape the pin.
 - An id must start with `claude-mythos-` (lower case). Every request for an extra model is pinned,
