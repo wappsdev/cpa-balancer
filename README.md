@@ -234,7 +234,7 @@ Management Center → **Account Balancer** (sign in with "Remember password"):
 
 
 - header: balancing On / Paused, mode apply / shadow, Run now
-- Overview: chosen account per bucket with the reason, accounts, sessions grouped by project (with pins and the Dengele rebalance), recent changes
+- Overview: chosen account per bucket with the reason, accounts, projects now (the account each project is served by and its use of that account's weekly quota over the last 5 hours), sessions grouped by project (with pins and the Dengele rebalance), recent changes
 - History: 24h · 7d · 30d · 90d of weekly and 5-hour utilization, active account and tokens
 - Settings: accounts, thresholds, buckets and anchoring, saved through CPA after a review
 
@@ -356,6 +356,46 @@ Ultra account `accounts[].meter` (`known`, `per_million`, `from_previous`, `wind
 limit window, `null` when it cannot be priced, or, on a session, when it has no row in that window) and `elsewhere5h` and `elsewhere7d` (tokens on
 accounts with no meter). Rows also carry `model_lines`; projects carry them as `models` in each of
 their two windows.
+
+### Projects now (`live_projects`)
+
+The Overview card "Projects now" lists each project with use in the last 5 hours, the one that took
+most first: the account its requests go to now, and what it used of each account in the last 5
+hours as a **share of that account's weekly quota** (percentage points of the week, not of the
+5-hour window), with a total. It refreshes with the status.
+
+- A project is a repository: its git worktrees are rolled up into it and named under it.
+- The **current account** is the account of the project's latest 5-minute slot with requests,
+  read from the history, not from the affinity picks: requests of the advisor and extra-model path
+  are recorded in the history but not in the picks. With several accounts in that slot, the one
+  with most requests is current and the others are listed as `also`.
+- `weighted_tokens` is the use on the meter's basis (`meter.basis`: input + output + cache writes +
+  1.5% of cache reads), and `weekly_points` is that times the account's meter, `per_million` over a
+  million. It is the same price the Sessions card uses (each slot at its own meter window's
+  factor), so a project's points add up with the rest of the account's. `weekly_points` is `null`
+  when the account's meter is not known; the total adds the known points and carries
+  `partial: true` when some are not.
+- Requests that came without a session or without a folder are not a project and are not listed.
+
+`/status` carries `live_projects`, for example:
+
+```json
+{
+  "project": "-Users-me-Projects-alpha",
+  "worktrees": ["feature-a"],
+  "current": "account-a@example.com.json",
+  "current_at": "2026-12-05T10:20:00Z",
+  "also": ["account-b@example.com.json"],
+  "accounts": {
+    "account-a@example.com.json": {"requests": 5, "weighted_tokens": 4030000, "weekly_points": 20.0},
+    "account-b@example.com.json": {"requests": 2, "weighted_tokens": 3000000, "weekly_points": null}
+  },
+  "weekly_points": 20.0,
+  "partial": true
+}
+```
+
+Accounts are keyed by auth file, as everywhere in `/status`; `accounts[].name` is the display name.
 
 ## Project affinity
 
@@ -655,7 +695,7 @@ Under CPA's management API, at `/v0/management/plugins/cpa-balancer`, with CPA's
 
 | Method | Path | |
 |---|---|---|
-| GET | `/status` | accounts, readings, caps, the decision per bucket, recent changes, the sessions of the last 5 hours and 7 days, and `affinity`: the project homes, the pins, each recent session's account and reason by session key, each project's use in both windows (`projects`) and the folder of each listed root session (`session_projects`); `project_of` maps every listed folder to its project (a git worktree to its main repository's folder), and a project in `projects` carries its worktrees' own figures in `worktrees` |
+| GET | `/status` | accounts, readings, caps, the decision per bucket, recent changes, the sessions of the last 5 hours and 7 days, `live_projects` (each project with use in the last 5 hours: its current account and its weekly points per account, see "Projects now"), and `affinity`: the project homes, the pins, each recent session's account and reason by session key, each project's use in both windows (`projects`) and the folder of each listed root session (`session_projects`); `project_of` maps every listed folder to its project (a git worktree to its main repository's folder), and a project in `projects` carries its worktrees' own figures in `worktrees` |
 | GET | `/history?range=24h\|7d\|30d\|90d` | utilization, active account and tokens over time |
 | GET | `/transcripts?range=7d\|30d` | the transcript store over the window: root sessions with their subagents, tokens by model and advisor tokens; no account, never part of `/status` or `/history` |
 | GET | `/outlook` | the look-ahead for the weekly and 5-hour windows, each account's weekly handoff in the balancer's order (`week.accounts`), the same at each method's pace (`week.by_method`), and the measured work pace |

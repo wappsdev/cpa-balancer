@@ -126,6 +126,7 @@ function renderStatus(v) {
 
   $("fable-warnings").innerHTML = fableWarningsHtml(v.fable_warnings);
   $("accounts").innerHTML = (v.accounts || []).map(a => accountCard(a, v)).join("");
+  $("live-projects").innerHTML = liveProjectsHtml(v.live_projects, short, v.affinity);
   $("waste").innerHTML = wasteHtml(v.accounts, short);
   $("extra-models-head").hidden = $("extra-models").hidden = !v.extra_models?.length;
   $("extra-models").innerHTML = extraModelsHtml(v.extra_models, short) + advisorPinHtml(v.advisor_pin, short);
@@ -517,6 +518,35 @@ function accountProjectsHtml(a, aff) {
   const items = a.by_project.map(p => `<li><span class="stitle${p.project === "" ? " none" : ""}" title="${esc(p.project)}">${p.project === "" ? "no project" : esc(folderLabel(aff, p.project))}</span> <span class="faint">${num(p.tokens7d)} tok · ${esc(planShareText(p.share7d))}</span></li>`);
   const more = a.more_projects > 0 ? `<li class="faint">+${a.more_projects} more</li>` : "";
   return `<div class="acct-projects"><div class="eyebrow">By project · 7 days</div><ul>${items.join("")}${more}</ul></div>`;
+}
+
+// A project's use of an account's weekly quota, in percentage points of that quota: "≈3.2% of the
+// week", "<0.1% of the week", or "—" when it cannot be priced. Anything that is not a plain number
+// is "—", never raw text.
+function weekPointsText(p) {
+  if (typeof p !== "number" || !Number.isFinite(p) || p < 0) return "—";
+  return p === 0 ? "≈0.0% of the week" : p < 0.05 ? "<0.1% of the week" : `≈${p.toFixed(1)}% of the week`;
+}
+
+// The "Projects now" card: each project with use in the last 5 hours, the account it is served by
+// now (and the others of that slot), and what it took of each account's weekly quota, the largest
+// first. `rows` is the status's live_projects. An account with no meter shows its tokens in place
+// of a figure; a total that leaves such an account out ends in "+". Names are escaped. Pure, so it
+// is tested.
+function liveProjectsHtml(rows, name, aff) {
+  if (!rows?.length) return '<p class="empty">No project has used an account in the last 5 hours.</p>';
+  const points = u => (typeof u.weekly_points === "number" ? u.weekly_points : -1);
+  const use = ([account, u]) => `<span class="acct-item"><span class="acct-name">${esc(name(account))}</span> ${esc(weekPointsText(u.weekly_points))} · ${u.requests} req${typeof u.weekly_points === "number" ? "" : ` · ${num(u.weighted_tokens)} tok`}</span>`;
+  const body = rows.map(r => {
+    const accounts = Object.entries(r.accounts || {}).sort(([ka, a], [kb, b]) => points(b) - points(a) || b.weighted_tokens - a.weighted_tokens || (ka < kb ? -1 : ka > kb ? 1 : 0));
+    const worktrees = r.worktrees?.length ? ` <span class="faint">+ ${r.worktrees.map(esc).join(", ")}</span>` : "";
+    const now = r.current ? `<span class="acct-name">${esc(name(r.current))}</span>${r.also?.length ? ` <span class="faint">also ${r.also.map(a => esc(name(a))).join(", ")}</span>` : ""}` : "—";
+    const total = r.partial && !r.weekly_points ? "—" : weekPointsText(r.weekly_points) + (r.partial ? "+" : "");
+    return `<tr><th scope="row"><span class="stitle" title="${esc(r.project)}">${esc(folderLabel(aff, r.project))}</span>${worktrees}</th>
+      <td class="left">${now}</td><td class="left">${accounts.map(use).join(" · ")}</td>
+      <td${r.partial ? ' title="some accounts cannot be priced: their use is not in this figure"' : ""}>${total}</td></tr>`;
+  });
+  return `<table class="sessions-table"><thead><tr><th>Project</th><th class="left">Now on</th><th class="left">Last 5 hours</th><th>Total</th></tr></thead><tbody>${body.join("")}</tbody></table>`;
 }
 
 // Each model a project or session used, by first seen: when it was first and last seen, and its
