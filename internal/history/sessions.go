@@ -195,6 +195,8 @@ type SessionUsage struct {
 	// use in a window): tokens on the meter's basis, and the percent of that account's own limit window.
 	ByAccount map[string]AccountUse `json:"by_account,omitempty"`
 	share     Share                 // in this window alone
+	latestAt  time.Time             // the start of the latest slot in which the family made a request
+	latest    map[string]int64      // the requests the family made in that slot, by account
 	// ModelLines is each model the family used, by first seen (see ModelLine). Their tokens add up
 	// to Total.
 	ModelLines []ModelLine `json:"model_lines"`
@@ -234,6 +236,11 @@ type RootUse struct {
 	Total   Traffic
 	Share   Share
 	Lines   []ModelLine
+	// Accounts is the family's traffic in the window by account. Latest is the requests it made by
+	// account in the latest slot that holds any, which began at LatestAt: where it is served now.
+	Accounts map[string]Traffic
+	LatestAt time.Time
+	Latest   map[string]int64
 }
 
 // Sessions is what the status page shows: the last five hours and the last seven days.
@@ -330,6 +337,39 @@ type node struct {
 	seen        map[string][2]time.Time
 	children    []*node
 	share       Share
+	latestAt    time.Time // the start of the latest slot with a request
+	latest      map[string]int64
+}
+
+// takeLatest folds requests made in the slot starting at at into the latest slot: a later slot
+// replaces it, the same slot adds to it, an earlier one is ignored.
+func (n *node) takeLatest(at time.Time, requests map[string]int64) {
+	if len(requests) == 0 || at.Before(n.latestAt) {
+		return
+	}
+	if at.After(n.latestAt) {
+		n.latestAt, n.latest = at, nil
+	}
+	if n.latest == nil {
+		n.latest = map[string]int64{}
+	}
+	for account, count := range requests {
+		n.latest[account] += count
+	}
+}
+
+// requestsOf is the requests of each account of a session's slot, leaving out an account with none.
+func requestsOf(accounts map[string]Traffic) map[string]int64 {
+	var out map[string]int64
+	for account, t := range accounts {
+		if t.Requests > 0 {
+			if out == nil {
+				out = map[string]int64{}
+			}
+			out[account] = t.Requests
+		}
+	}
+	return out
 }
 
 // addModels counts a session's models in the node, as stored and under their folded names, and
@@ -429,6 +469,7 @@ func buildWindow(slots []*Slot, from, to time.Time, limit int, ms *Meters) Sessi
 			n.takeProject(ss.Project, ss.Last)
 			n.own.Add(sum(ss.Accounts))
 			n.share.Add(ms.shareOf(s.T, ss.Accounts))
+			n.takeLatest(s.T, requestsOf(ss.Accounts))
 			mergeInto(&n.accounts, ss.Accounts)
 			n.addModels(ss.Models, ss.First, ss.Last)
 		}
@@ -476,7 +517,7 @@ func buildWindow(slots []*Slot, from, to time.Time, limit int, ms *Meters) Sessi
 	index(rows)
 	listed := 0
 	for _, row := range rows {
-		w.AllRoots = append(w.AllRoots, RootUse{ID: row.ID, Project: row.Project, Last: row.Last, Total: row.Total, Share: row.share, Lines: row.ModelLines})
+		w.AllRoots = append(w.AllRoots, RootUse{ID: row.ID, Project: row.Project, Last: row.Last, Total: row.Total, Share: row.share, Lines: row.ModelLines, Accounts: row.Accounts, LatestAt: row.latestAt, Latest: row.latest})
 		if row.ID != "" && limit > 0 && listed >= limit {
 			w.Other.Sessions++
 			w.Other.Total.Add(row.Total)
@@ -514,6 +555,7 @@ func (n *node) absorb(c *node) {
 	n.takeProject(c.project, c.projectAt)
 	n.own.Add(c.own)
 	n.share.Add(c.share)
+	n.takeLatest(c.latestAt, c.latest)
 	mergeInto(&n.accounts, c.accounts)
 	mergeInto(&n.models, c.models)
 	mergeInto(&n.folded, c.folded)
@@ -542,6 +584,7 @@ func (n *node) usage(depth int) SessionUsage {
 	}
 	u := SessionUsage{ID: n.id, Parent: n.parent, Project: n.project, First: n.first, Last: n.last, Own: n.own, Total: n.own,
 		Accounts: map[string]Traffic{}, Models: map[string]Traffic{}, share: n.share}
+	u.latestAt, u.latest = n.latestAt, maps.Clone(n.latest)
 	mergeInto(&u.Accounts, n.accounts)
 	mergeInto(&u.Models, n.models)
 	own := make([]ModelLine, 0, len(n.folded))
@@ -557,6 +600,7 @@ func (n *node) usage(depth int) SessionUsage {
 		}
 		u.Total.Add(cu.Total)
 		u.share.Add(cu.share)
+		u.takeLatest(cu.latestAt, cu.latest)
 		mergeInto(&u.Accounts, cu.Accounts)
 		mergeInto(&u.Models, cu.Models)
 		sub := make([]ModelLine, len(cu.ModelLines)) // its own use and its subagents' alike are subagent use here
@@ -576,4 +620,11 @@ func (n *node) usage(depth int) SessionUsage {
 	sortRows(u.Subagents)
 	u.ModelLines = MergeLines(lines...)
 	return u
+}
+
+// takeLatest is node.takeLatest for a row.
+func (u *SessionUsage) takeLatest(at time.Time, requests map[string]int64) {
+	n := node{latestAt: u.latestAt, latest: u.latest}
+	n.takeLatest(at, requests)
+	u.latestAt, u.latest = n.latestAt, n.latest
 }

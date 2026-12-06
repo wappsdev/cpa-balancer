@@ -1,11 +1,9 @@
 package engine
 
 import (
-	"path/filepath"
 	"sort"
 	"time"
 
-	"github.com/wappsdev/cpa-balancer/internal/affinity"
 	"github.com/wappsdev/cpa-balancer/internal/history"
 	"github.com/wappsdev/cpa-balancer/internal/probe"
 )
@@ -258,10 +256,7 @@ func (e *Engine) AddSessions(v *View, s history.Sessions) {
 	for folder, row := range own {
 		if place := e.repos.Of(folder); place.Worktree && projects[place.Project] != nil {
 			wt := *row
-			wt.Name, wt.Path = affinity.WorktreeName(folder), place.Path // a directory that is gone: the name is cut from the key
-			if place.Path != "" {
-				wt.Name = filepath.Base(place.Path)
-			}
+			wt.Name, wt.Path = worktreeName(folder, place), place.Path
 			projects[place.Project].Worktrees = append(projects[place.Project].Worktrees, wt)
 		}
 	}
@@ -269,6 +264,7 @@ func (e *Engine) AddSessions(v *View, s history.Sessions) {
 	for i := range v.Accounts {
 		v.Accounts[i].ByProject, v.Accounts[i].MoreProjects = top[v.Accounts[i].AuthFile], more[v.Accounts[i].AuthFile]
 	}
+	v.LiveProjects = e.liveProjects(s.FiveHour.AllRoots)
 	v.Affinity.Projects = make([]ProjectUsage, 0, len(projects))
 	for _, p := range projects {
 		sort.Slice(p.Worktrees, func(i, j int) bool {

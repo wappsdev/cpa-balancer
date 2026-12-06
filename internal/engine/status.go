@@ -83,6 +83,9 @@ type View struct {
 	Affinity *AffinityView `json:"affinity,omitempty"`
 	// Meter is added with the history's sessions (see AddSessions).
 	Meter *MeterView `json:"meter,omitempty"`
+	// LiveProjects are the projects with use in the last 5 hours: the account each is served by now
+	// and what it took of each account's weekly quota (see AddSessions).
+	LiveProjects []LiveProject `json:"live_projects,omitempty"`
 	// ExtraModels are the models outside CPA's catalog and the accounts each is pinned to.
 	ExtraModels []ExtraModelView `json:"extra_models,omitempty"`
 	// AdvisorPin is the pin of the requests that carry the advisor tool; absent when none is set.
