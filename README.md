@@ -167,8 +167,9 @@ The plugin cannot see any of them, so neither the config check nor the page can 
   A plugin's model registrar gets no view of CPA's alias table.
 - **CPA's Home mode.** With Home mode on, CPA picks accounts without the plugin scheduler.
 - **An interceptor call that fails.** When CPA's host gets an error calling the plugin's request
-  interceptor, it logs a warning and the request goes on unmarked, so an advisor that is only in
-  the body passes the pin. The scheduler cannot tell such a request apart: the plugin's own model
+  interceptor, it logs a warning and the request goes on without a verdict. The advisor beta in
+  its headers then pins it, whatever model its advisor uses, but an advisor that is only in the
+  body passes the pin. The scheduler cannot tell such a request apart: the plugin's own model
   calls (the anchors) skip its interceptor by design, and refusing every request the interceptor
   did not see would refuse all traffic while the interceptor fails. A body the interceptor itself
   cannot read is marked.
@@ -179,50 +180,75 @@ The plugin cannot see any of them, so neither the config check nor the page can 
 ### Advisor pin
 
 Claude Code sends a configured advisor as a server-side tool inside the main request: the body
-names the main model (for example `claude-opus-5-5`) and the tool names the advisor's model. The
-scheduler never sees the body, only the `anthropic-beta` header that turns the tool on
-(`advisor-tool-2026-03-01`). When the advisor's model may only be used through certain accounts,
-pin those requests to the accounts of its extra model:
+names the main model (for example `claude-opus-5-5`) and the tool names the advisor's model
+(`{"type": "advisor_20260301", "name": "advisor", "model": "claude-mythos-5-2"}`). The advisor
+runs on the account that serves the request. The scheduler never sees the body, only the
+`anthropic-beta` header that turns the tool on (`advisor-tool-2026-03-01`), and that header does
+not say which model the advisor uses. When the advisor's model may only be used through certain
+accounts, pin the requests whose advisor uses it to the accounts of its extra model:
 
           advisor_pin:
             model: claude-mythos-5-2      # an id from extra_models; its accounts serve the request
             beta_prefix: advisor-tool-    # optional; this is the default
 
-- A request is pinned when any comma-separated value of any `anthropic-beta` header starts with
-  `beta_prefix`, in any letter case and with spaces around it, or when its body carries the
-  advisor. CPA adds the advisor beta itself, after the account is chosen, when the body declares a
-  tool whose type starts with `advisor_` or lists the beta in `betas`. So the plugin's request
-  interceptor reads the body before the pick: for such a body it adds the header
-  `X-Cpa-Balancer-Advisor: 1`, which the pin matches like the beta. CPA decides on the body after
-  translating it to Claude's format, and a translator can move a tool from elsewhere (the Responses
-  API's `input[].additional_tools`), so the interceptor scans the whole body in the client's
-  format, with gjson as CPA reads it: any object at any depth whose `type`, trimmed and in lower
-  case, starts with `advisor_`, and any `betas` string that starts with `beta_prefix`. That can pin
-  a request CPA would not give the advisor; it never misses one. It marks a body it cannot read as
-  CPA would: invalid JSON, nesting deeper than 64 levels, `type` or `betas` twice or under an
-  escaped name in any object, `tools` or `betas` twice at the top, or a top-level `tools` or
-  `betas` of another type. CPA's plugin host cannot remove a header after the pick (it drops an after-auth
-  interceptor's `ClearHeaders`), so the marker stays in the request; CPA's claude executor
-  forwards only its own list of client headers, and the marker is not on it.
+- **Only the pinned advisor model pins.** The plugin's request interceptor reads the body before
+  the pick and gives the scheduler its verdict in the header `X-Cpa-Balancer-Advisor`:
+  - `1` (pinned) when an advisor tool's `model` is the pin's model, compared as the scheduler
+    compares an extra model's name (see "Extra models"), or when the interceptor cannot read
+    the advisor's model (see below);
+  - `0` (not pinned) when the request's headers would pin it otherwise (the advisor beta, or the
+    marker a client sent) and the body has no advisor of the pinned model: an advisor of another
+    model (`/advisor` set to Fable, say), or none at all;
+  - nothing for any other request.
+
+  A request with `0` is placed as any other: affinity, folder and session pins, fill, move after
+  idle. CPA's plugin host replaces a header of the same name with the interceptor's, so a client
+  cannot choose the verdict. Without a verdict (the interceptor did not run) the scheduler pins a
+  request when any comma-separated value of any `anthropic-beta` header starts with `beta_prefix`,
+  in any letter case and with spaces around it. The beta alone (in the header or in the body's
+  `betas`) selects no advisor model, so it no longer pins a request the interceptor has read.
+- **Where the interceptor looks.** CPA decides on the body after translating it to Claude's format,
+  and a translator can move a tool from elsewhere (the Responses API's
+  `input[].additional_tools`), so the interceptor scans the whole body in the client's format,
+  with gjson as CPA reads it: any object at any depth whose `type`, trimmed and in lower case,
+  starts with `advisor_`. Such an object is an advisor tool when its type is `advisor_` and
+  digits (a version), and its `model` is read. The blocks an advisor's earlier calls leave in the
+  turns (`advisor_tool_result`, `advisor_result`, `advisor_redacted_result`,
+  `advisor_tool_result_error`) carry no model and are skipped: the tool in the request decides,
+  and Anthropic accepts earlier results after the advisor model is switched.
+- **Fail closed.** The interceptor pins a body whose advisor model it cannot read: invalid JSON,
+  nesting deeper than 64 levels, `type` twice or under an escaped name in any object, `tools`
+  twice at the top or a top-level `tools` of another type, an advisor tool whose `model` is
+  missing, not a string, twice or under an escaped name, and any other `advisor_` object. A body
+  with two advisor tools is pinned when either one is. CPA's plugin host cannot remove a header
+  after the pick (it drops an after-auth interceptor's `ClearHeaders`), so the marker stays in
+  the request; CPA's claude executor forwards only its own list of client headers, and the marker
+  is not on it.
 - A pinned request goes to one of the extra model's accounts, chosen by the same pin preference,
   tiers, reset order and session stickiness as the model itself, or is refused (`extra_model_unavailable`),
-  and never falls back. When none of the pinned accounts can take a request by the balancer's own
+  and never falls back: the advisor runs on the account that serves the request, so another
+  account cannot run it. When none of the pinned accounts can take a request by the balancer's own
   readings, the interceptor ends it before the pick with HTTP 429 and an Anthropic error body
   (`rate_limit_error`) that says what to do: "All accounts approved for the `<model>` advisor are
-  unavailable; switch the advisor model or wait for a reset". 429, because the usual cause is
-  every account at its limit until a reset. The scheduler would refuse the same request (its
-  readings are the same), so nothing is lost by ending it early. A refusal the scheduler makes
-  itself (CPA offers none of the accounts the readings allow) gets HTTP 500, with the same
-  message: a scheduler cannot set the status. A request for an extra model is ended the same way.
-- Until a configuration is accepted (for example the first one is invalid), a request with the
-  advisor by the default rule (`advisor-tool-`, or a body with an `advisor_` tool) is refused
-  rather than handed to CPA's order.
+  unavailable until `<time>`; switch the advisor to another model (/advisor) to keep working".
+  The time is the earliest one at which one of the accounts can take the request again by the
+  balancer's readings (its 5-hour window under its cap, its week under the final cap, the reserve
+  spent), in the machine's local time; it is left out when no account has a known time (CPA holds
+  each one back, or has no fresh reading of it). 429, because the usual cause is every account at
+  its limit until a reset. The scheduler would refuse the same request (its readings are the
+  same), so nothing is lost by ending it early. A refusal the scheduler makes itself (CPA offers
+  none of the accounts the readings allow) gets HTTP 500, with the same message: a scheduler
+  cannot set the status. A request for an extra model is ended the same way.
+- Until a configuration is accepted (for example the first one is invalid), a request with an
+  advisor tool of any model, or with the advisor beta and no verdict, is refused rather than
+  handed to CPA's order. A request with the beta and no advisor in the body gets the verdict `0`
+  and goes to CPA's order.
 - The pin holds like an extra model's: over fill, the home, CPA's own pin, while paused and in
   shadow mode. Session and folder pins only choose among the advisor model's accounts, as for an
   extra model (see above). A pinned request is not a placement of its session, so the Sessions
   card shows no reason for it. A
   request for an extra model keeps that model's own accounts, with or without the beta.
-- Without `advisor_pin` the header changes nothing.
+- Without `advisor_pin` the header changes nothing, and the interceptor marks nothing.
 - The page lists the pin with its accounts and their states (`reserve` when only the reserve holds
   an account back, `full` when the all-models week is at its cap). When no account can take a
   request (each one full or held back) it warns that the advisor model should be switched, or a
