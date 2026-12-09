@@ -193,6 +193,28 @@ func TestTheBodyPinsAnAdvisorWhoseModelCannotBeRead(t *testing.T) {
 	}
 }
 
+// CPA takes any object in tools whose type starts with advisor_ as the advisor tool, a result type
+// too, so a result type is skipped only outside tools: in the turns.
+func TestAnAdvisorResultTypeInToolsIsPinned(t *testing.T) {
+	cfg := pinnedConfig(t)
+	for _, kind := range []string{"advisor_tool_result", "advisor_result", "advisor_redacted_result", "advisor_tool_result_error"} {
+		block := `{"type":"` + kind + `","name":"advisor","model":"claude-fable-5-2"}`
+		for _, body := range []string{
+			`{"tools":[` + block + `]}`,
+			`{"model":"m","input":[{"type":"additional_tools","tools":[` + block + `]}]}`,
+			`{"tools":[{"type":"namespace","name":"n","tools":[` + block + `]}]}`,
+			`{"tool_choice":{"type":"allowed_tools","tools":[` + block + `]}}`,
+		} {
+			if !cfg.PinnedAdvisorInBody([]byte(body)) {
+				t.Fatalf("%s: a result type in tools must be pinned", body)
+			}
+		}
+		if body := `{"messages":[{"role":"assistant","content":[` + block + `]}]}`; cfg.PinnedAdvisorInBody([]byte(body)) {
+			t.Fatalf("%s: a result type in the turns is not pinned", body)
+		}
+	}
+}
+
 func TestWithoutAnAdvisorPinNoBodyIsPinned(t *testing.T) {
 	cfg, err := Parse([]byte(extraBase + extraOne))
 	if err != nil {

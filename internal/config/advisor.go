@@ -129,7 +129,8 @@ func (c Config) PinnedAdvisorInBody(body []byte) bool {
 const maxBodyDepth = 64
 
 // advisorResults are the types of the blocks an advisor's earlier calls leave in the turns. They
-// carry no model, and they do not turn the advisor on: the tool in the request does.
+// carry no model, and in the turns they do not turn the advisor on: the tool in the request does.
+// In a tool list they count as the advisor tool, as CPA reads them there (see AdvisorInBody).
 var advisorResults = []string{"advisor_tool_result", "advisor_result", "advisor_redacted_result", "advisor_tool_result_error"}
 
 // advisorToolType is the type of an advisor tool: advisor_ and its version, digits.
@@ -142,7 +143,18 @@ var advisorToolType = regexp.MustCompile(`^advisor_[0-9]+$`)
 // so the whole body in the client's format is read, with gjson as CPA does: any object, at any
 // depth, whose "type", trimmed and in lower case, starts with "advisor_". Such an object is an
 // advisor tool when its type is advisor_ and digits, a block an earlier call left
-// (advisorResults) when its type is one of those, which is skipped, and of unknown use otherwise.
+// (advisorResults) when its type is one of those and it is outside every value named "tools",
+// which is skipped, and of unknown use otherwise.
+//
+// Inside a value named "tools" a result type is not skipped. CPA v8.0.5's claudeBodyHasAdvisorTool
+// (internal/runtime/executor/claude_executor_request.go) takes every element of the translated
+// top-level "tools" whose "type", trimmed and in lower case, starts with "advisor_" as the advisor
+// tool, whatever follows the prefix. Its translators to Claude's format take that list only from
+// arrays named "tools": the top-level one, input[].additional_tools[].tools and a namespace tool's
+// "tools" (internal/translator/claude/openai/responses/claude_openai-responses_request.go,
+// responsesToolSources), tool_choice's "tools" (claude/openai/chat-completions) and the
+// Interactions API's "tools". So an advisor_ object anywhere under a "tools" key must be read as
+// a tool: one of a result type fails closed like any other advisor_ type that is not a version.
 //
 // It fails closed, reporting the advisor, for a body it cannot read the way CPA would: one that is
 // not valid JSON or is nested deeper than maxBodyDepth, an object with "type" twice or under an
@@ -167,11 +179,12 @@ func AdvisorInBody(body []byte, pinned func(model string) bool) bool {
 			return true
 		}
 	}
-	return advisorIn(root, pinned, 0)
+	return advisorIn(root, pinned, false, 0)
 }
 
-// advisorIn scans a value of a body for the advisor; see AdvisorInBody.
-func advisorIn(v gjson.Result, pinned func(string) bool, depth int) bool {
+// advisorIn scans a value of a body for the advisor; inTools: the value is under a key named
+// "tools". See AdvisorInBody.
+func advisorIn(v gjson.Result, pinned func(string) bool, inTools bool, depth int) bool {
 	if depth > maxBodyDepth {
 		return true
 	}
@@ -183,7 +196,7 @@ func advisorIn(v gjson.Result, pinned func(string) bool, depth int) bool {
 			return true
 		}
 		if t := v.Get("type"); t.Type == gjson.String {
-			if kind := strings.ToLower(strings.TrimSpace(t.String())); strings.HasPrefix(kind, "advisor_") && !slices.Contains(advisorResults, kind) {
+			if kind := strings.ToLower(strings.TrimSpace(t.String())); strings.HasPrefix(kind, "advisor_") && (inTools || !slices.Contains(advisorResults, kind)) {
 				if !advisorToolType.MatchString(kind) || ambiguous(v, "model") {
 					return true
 				}
@@ -194,8 +207,8 @@ func advisorIn(v gjson.Result, pinned func(string) bool, depth int) bool {
 		}
 	}
 	found := false
-	v.ForEach(func(_, value gjson.Result) bool {
-		found = advisorIn(value, pinned, depth+1)
+	v.ForEach(func(key, value gjson.Result) bool {
+		found = advisorIn(value, pinned, inTools || (v.IsObject() && key.String() == "tools"), depth+1)
 		return !found
 	})
 	return found

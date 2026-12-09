@@ -215,7 +215,12 @@ accounts, pin the requests whose advisor uses it to the accounts of its extra mo
   digits (a version), and its `model` is read. The blocks an advisor's earlier calls leave in the
   turns (`advisor_tool_result`, `advisor_result`, `advisor_redacted_result`,
   `advisor_tool_result_error`) carry no model and are skipped: the tool in the request decides,
-  and Anthropic accepts earlier results after the advisor model is switched.
+  and Anthropic accepts earlier results after the advisor model is switched. They are skipped only
+  outside every value named `tools`: CPA takes any `advisor_` type in its tool list as the advisor
+  tool, a result type too, and its translators build that list only from arrays named `tools`
+  (the top level, `input[].additional_tools[].tools`, a namespace tool's `tools`, `tool_choice`'s
+  `tools`). Under a `tools` key a result type is pinned, like any other `advisor_` type that is
+  not a version.
 - **Fail closed.** The interceptor pins a body whose advisor model it cannot read: invalid JSON,
   nesting deeper than 64 levels, `type` twice or under an escaped name in any object, `tools`
   twice at the top or a top-level `tools` of another type, an advisor tool whose `model` is
