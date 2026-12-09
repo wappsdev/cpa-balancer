@@ -115,16 +115,24 @@ func RefuseExtra(cfg config.Config, req pluginapi.SchedulerPickRequest) (plugina
 		return refuseExtra(m.ID), true
 	}
 	if m, ok := cfg.AdvisorModel(req.Options.Headers); ok {
-		return refuseAdvisor(m.ID), true
+		return refuseAdvisor(m.ID, time.Time{}), true
 	}
 	return pluginapi.SchedulerPickResponse{}, false
 }
 
-// refuseAdvisor ends a request that carries the advisor tool: its model may only be used through
-// its own accounts. CPA answers a scheduler refusal with HTTP 500 and this reason as the message.
-func refuseAdvisor(model string) pluginapi.SchedulerPickResponse {
+// refuseAdvisor ends a request that carries the pinned advisor: its model may only be used through
+// its own accounts, and the advisor runs on the account that serves the request, so the request
+// cannot go elsewhere. The reason names until, the earliest time one of the accounts can take it
+// again in local time (left out when zero), and how to keep working: another advisor model is
+// placed as any request. CPA answers a scheduler refusal with HTTP 500 and this reason as the
+// message.
+func refuseAdvisor(model string, until time.Time) pluginapi.SchedulerPickResponse {
+	when := ""
+	if !until.IsZero() {
+		when = " until " + until.Local().Format("Mon 2 Jan 15:04 MST")
+	}
 	return pluginapi.SchedulerPickResponse{Handled: true, Reject: true, RejectCode: ExtraModelUnavailable,
-		RejectReason: "All accounts approved for the " + model + " advisor are unavailable; switch the advisor model or wait for a reset"}
+		RejectReason: "All accounts approved for the " + model + " advisor are unavailable" + when + "; switch the advisor to another model (/advisor) to keep working"}
 }
 
 // RefuseUnconfigured is the answer, with no configuration accepted yet, for a request that carries

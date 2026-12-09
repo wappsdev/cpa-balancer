@@ -3,6 +3,7 @@ package engine
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 	"github.com/wappsdev/cpa-balancer/internal/config"
@@ -43,7 +44,64 @@ func (w *world) withBeta(model string, session int, beta string, accounts ...str
 
 func advisorRefused(r pluginapi.SchedulerPickResponse) bool {
 	return r.Handled && r.Reject && r.AuthID == "" && r.RejectCode == ExtraModelUnavailable && strings.Contains(r.RejectReason, Advisor) &&
-		strings.Contains(r.RejectReason, "switch the advisor model or wait for a reset")
+		strings.Contains(r.RejectReason, "switch the advisor to another model (/advisor) to keep working")
+}
+
+// withVerdict is withBeta with the interceptor's verdict on the body in the marker.
+func (w *world) withVerdict(verdict string, session int, accounts ...string) pluginapi.SchedulerPickRequest {
+	r := w.withBeta(Opus, session, advisorBeta, accounts...)
+	r.Options.Headers[config.AdvisorMarker] = []string{verdict}
+	return r
+}
+
+func TestARequestWhoseAdvisorUsesAnotherModelIsPlacedAsAnyOther(t *testing.T) {
+	w := advisorWorld(t, false)
+	if got := w.e.Pick(w.withVerdict(config.MarkNotPinned, 1, W, G, X)); got.AuthID != W || got.Reject {
+		t.Fatalf("the beta with the verdict not pinned: the project goes to the account with the most room, got %+v", got)
+	}
+	if w.reason(sidN(1)) != ReasonProject {
+		t.Fatalf("reason %s", w.reason(sidN(1)))
+	}
+	w.use(X, 80, 20, 100) // the advisor's accounts are out
+	w.use(G, 99, 90, 0)
+	if got := w.e.Pick(w.withVerdict(config.MarkNotPinned, 1, W, G, X)); got.AuthID != W || got.Reject {
+		t.Fatalf("with the advisor's accounts out it is still served: %+v", got)
+	}
+}
+
+func TestARequestWithThePinnedAdvisorGoesToItsAccounts(t *testing.T) {
+	w := advisorWorld(t, false)
+	r := w.withVerdict(config.MarkPinned, 1, W, G, X)
+	delete(r.Options.Headers, "anthropic-beta") // the advisor only in the body: CPA adds the beta after the pick
+	if got := w.e.Pick(r); got.AuthID != X || got.Reject {
+		t.Fatalf("the verdict pinned goes to the advisor's first reset: %+v", got)
+	}
+}
+
+func TestTheAdvisorRefusalNamesTheEarliestResetAndTheAdvisorCommand(t *testing.T) {
+	w := advisorWorld(t, false)
+	w.use(X, 80, 20, 100) // at its 5-hour cap; the window resets in 3 hours
+	w.use(G, 99, 90, 0)   // at its final cap; the week resets in 90 hours
+	want := "All accounts approved for the " + Advisor + " advisor are unavailable until " +
+		t0.Add(3*time.Hour).Local().Format("Mon 2 Jan 15:04 MST") + "; switch the advisor to another model (/advisor) to keep working"
+	got := w.e.Pick(w.withBeta(Opus, 1, advisorBeta, W, G, X))
+	if !advisorRefused(got) || got.RejectReason != want {
+		t.Fatalf("pick = %+v\nwant the reason %q", got, want)
+	}
+	if reason, refused := w.e.EarlyRefusal(Opus, true, nil); !refused || reason != want {
+		t.Fatalf("early refusal = %q %v, want %q", reason, refused, want)
+	}
+	if _, refused := w.e.EarlyRefusal(Opus, false, nil); refused {
+		t.Fatal("a request without the pinned advisor is not refused for it")
+	}
+}
+
+func TestTheAdvisorRefusalLeavesOutAResetItDoesNotKnow(t *testing.T) {
+	w := advisorWorld(t, false)
+	got := w.e.Pick(w.withBeta(Opus, 1, advisorBeta, W)) // CPA offers none of the advisor's accounts, both usable by the readings
+	if !advisorRefused(got) || strings.Contains(got.RejectReason, "until") {
+		t.Fatalf("pick = %+v, want the refusal without a reset time", got)
+	}
 }
 
 func TestARequestWithTheAdvisorGoesOnlyToTheAdvisorsAccounts(t *testing.T) {

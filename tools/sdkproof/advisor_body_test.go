@@ -2,12 +2,14 @@
 
 // This test runs inside a copy of the CLIProxyAPI module (see run.sh), in the claude executor's
 // package, because the functions it checks are internal to it. It proves the corpus the plugin's
-// own test uses (advisor_bodies.json): for each body, "cpa" is what CPA's claude executor does,
-// that is whether it adds the advisor beta on its own (a body tool whose type starts with advisor_,
-// or the beta in the body's betas). A body in another client format ("format": openai-response for
-// the Responses API, openai for chat completions) goes through CPA's own translator to Claude's
-// format first, as the claude executor does. The plugin marks every body for which this is true. It also
-// proves that the claude executor does not forward the plugin's marker header upstream.
+// own test uses (advisor_bodies.json): for each body, "cpa" is whether CPA's claude executor finds
+// an advisor tool in it (a body tool whose type starts with advisor_), the only way a request gets
+// an advisor model. The beta alone (in the body's betas) turns the advisor on without a model, so it
+// pins nothing. A body in another client format ("format": openai-response for the Responses API,
+// openai for chat completions) goes through CPA's own translator to Claude's format first, as the
+// claude executor does. The plugin, with a pin that accepts every model, marks every body for which
+// this is true. It also proves that the claude executor does not forward the plugin's marker header
+// upstream, whatever its value.
 package executor
 
 import (
@@ -44,14 +46,12 @@ func TestProofAdvisorBodiesAsCPAReadsThem(t *testing.T) {
 			body = sdktranslator.TranslateRequest(sdktranslator.FromString(c.Format), sdktranslator.FormatClaude, "claude-opus-5-5", body, false)
 			t.Logf("%s: translated to %s", c.Name, body)
 		}
-		betas, _ := extractAndRemoveBetas(body)
-		requested := claudeRequestedBetas("", betas)
-		got := requested[claudeAdvisorToolBeta] || claudeBodyHasAdvisorTool(body)
+		got := claudeBodyHasAdvisorTool(body)
 		if got != c.CPA {
-			t.Errorf("%s: CPA adds the advisor beta = %v, the corpus says %v", c.Name, got, c.CPA)
+			t.Errorf("%s: CPA finds an advisor tool = %v, the corpus says %v", c.Name, got, c.CPA)
 		}
 		if got && !c.Marked {
-			t.Errorf("%s: CPA adds the advisor beta, so the plugin must mark the body", c.Name)
+			t.Errorf("%s: CPA finds an advisor tool, so the plugin must mark the body", c.Name)
 		}
 	}
 	if claudeAdvisorToolBeta != "advisor-tool-2026-03-01" || !slices.ContainsFunc(cases, func(c advisorBody) bool { return c.CPA && c.Format == "openai-response" }) {
@@ -60,13 +60,15 @@ func TestProofAdvisorBodiesAsCPAReadsThem(t *testing.T) {
 }
 
 func TestProofTheClaudeExecutorDoesNotForwardTheAdvisorMarker(t *testing.T) {
-	for _, confirmed := range []bool{false, true} {
-		upstream := http.Header{}
-		copyClaudeCallerFingerprintHeaders(upstream, http.Header{
-			"X-Cpa-Balancer-Advisor": {"1"}, "Anthropic-Beta": {"oauth-2025-04-20"}, "X-Claude-Code-Session-Id": {"s"},
-		}, confirmed)
-		if upstream.Get("X-Cpa-Balancer-Advisor") != "" || upstream.Get("Anthropic-Beta") == "" {
-			t.Fatalf("Claude Code %v: upstream headers %v, want the beta and no marker", confirmed, upstream)
+	for _, verdict := range []string{"1", "0"} {
+		for _, confirmed := range []bool{false, true} {
+			upstream := http.Header{}
+			copyClaudeCallerFingerprintHeaders(upstream, http.Header{
+				"X-Cpa-Balancer-Advisor": {verdict}, "Anthropic-Beta": {"oauth-2025-04-20"}, "X-Claude-Code-Session-Id": {"s"},
+			}, confirmed)
+			if upstream.Get("X-Cpa-Balancer-Advisor") != "" || upstream.Get("Anthropic-Beta") == "" {
+				t.Fatalf("Claude Code %v, marker %s: upstream headers %v, want the beta and no marker", confirmed, verdict, upstream)
+			}
 		}
 	}
 }

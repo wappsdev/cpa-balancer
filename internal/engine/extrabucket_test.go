@@ -57,7 +57,7 @@ func TestAnExtraModelInTheFableBucketIsRefusedWhenItsAccountIsFull(t *testing.T)
 	if got := w.e.Pick(w.req(Extra, 0, "", W, G, X)); !refused(got) {
 		t.Fatalf("pick = %+v, want a refusal", got)
 	}
-	reason, ok := w.e.EarlyRefusal(Extra, nil, false, nil)
+	reason, ok := w.e.EarlyRefusal(Extra, false, nil)
 	if !ok || reason == "" {
 		t.Fatalf("EarlyRefusal = %q, %v", reason, ok)
 	}

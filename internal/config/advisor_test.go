@@ -62,8 +62,9 @@ func TestTheAdvisorMarkerPinsARequestLikeTheBeta(t *testing.T) {
 }
 
 // advisorBodies is the corpus tools/sdkproof checks against CPA's own reading of a body (`cpa`: CPA
-// adds the advisor beta). The plugin marks (`marked`) every body CPA would, and fails closed on a
-// body it cannot read as CPA does: invalid JSON, duplicate or escaped keys, an unexpected type.
+// finds an advisor tool in it). With a pin that accepts every model, the plugin marks (`marked`)
+// every body CPA would, and fails closed on a body it cannot read as CPA does: invalid JSON,
+// duplicate or escaped keys, an unexpected type, an advisor whose model it cannot read.
 func TestTheAdvisorIsFoundInTheBodyWhereverCPAWouldFindIt(t *testing.T) {
 	raw, err := os.ReadFile("../../tools/sdkproof/advisor_bodies.json")
 	if err != nil {
@@ -83,7 +84,7 @@ func TestTheAdvisorIsFoundInTheBodyWhereverCPAWouldFindIt(t *testing.T) {
 		if c.CPA && !c.Marked {
 			t.Fatalf("%s: the corpus must mark every body CPA enables the advisor for", c.Name)
 		}
-		if got := AdvisorInBody([]byte(c.Body), DefaultAdvisorBeta); got != c.Marked {
+		if got := AdvisorInBody([]byte(c.Body), func(string) bool { return true }); got != c.Marked {
 			t.Fatalf("%s: marked = %v, want %v", c.Name, got, c.Marked)
 		}
 	}
@@ -111,6 +112,118 @@ func TestTheAdvisorBetaIsFoundInAnyValueAndAnyCase(t *testing.T) {
 	} {
 		if _, ok := cfg.AdvisorModel(h); ok {
 			t.Fatalf("%v must not match", h)
+		}
+	}
+}
+
+func pinnedConfig(t *testing.T) Config {
+	t.Helper()
+	cfg, err := Parse([]byte(extraBase + extraOne + advisorPin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+// advisorTool is a Messages API body whose advisor tool names model (a raw JSON value).
+func advisorTool(model string) string {
+	return `{"model":"claude-opus-5-5","tools":[{"type":"web_search_20250305"},{"type":"advisor_20260301","name":"advisor","model":` + model + `}]}`
+}
+
+// history is an assistant turn with advisor calls and their results, as Claude Code sends it back.
+const history = `"messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[` +
+	`{"type":"server_tool_use","id":"srvtoolu_1","name":"advisor","input":{}},` +
+	`{"type":"advisor_tool_result","tool_use_id":"srvtoolu_1","content":{"type":"advisor_redacted_result","encrypted_content":"e"}},` +
+	`{"type":"advisor_tool_result","tool_use_id":"srvtoolu_2","content":{"type":"advisor_result","text":"t"}},` +
+	`{"type":"advisor_tool_result","tool_use_id":"srvtoolu_3","content":{"type":"advisor_tool_result_error","error_code":"x"}},` +
+	`{"type":"text","text":"ok"}]}]`
+
+func TestTheBodyPinsAnAdvisorOfThePinnedModel(t *testing.T) {
+	cfg := pinnedConfig(t)
+	for _, body := range []string{
+		advisorTool(`"claude-mythos-9-1"`),
+		advisorTool(`"Claude-Mythos-9-1"`),   // case, as the extra model's id is compared
+		advisorTool(`" claude-mythos-9-1 "`), // spaces
+		`{"tools":[{"type":"advisor_20260301","model":"claude-fable-5-2"},{"type":"advisor_20260301","model":"claude-mythos-9-1"}]}`,
+		`{"model":"m","input":[{"type":"additional_tools","tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-mythos-9-1"}]}]}`,
+		`{"model":"m",` + history + `,"tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-mythos-9-1"}]}`,
+	} {
+		if !cfg.PinnedAdvisorInBody([]byte(body)) {
+			t.Fatalf("%s: want pinned", body)
+		}
+	}
+}
+
+func TestTheBodyDoesNotPinAnAdvisorOfAnotherModel(t *testing.T) {
+	cfg := pinnedConfig(t)
+	for _, body := range []string{
+		advisorTool(`"claude-fable-5-2"`),
+		advisorTool(`"claude-mythos-9-10"`), // another id that starts like it
+		`{"model":"m","input":[{"type":"additional_tools","tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-fable-5-2"}]}]}`,
+		// earlier results of the pinned advisor do not pin: the tool in this request decides
+		`{"model":"m",` + history + `,"tools":[{"type":"advisor_20260301","name":"advisor","model":"claude-fable-5-2"}]}`,
+		`{"model":"m",` + history + `}`,
+		// the beta alone selects no advisor model
+		`{"model":"m","betas":["advisor-tool-2026-03-01"]}`,
+		`{"model":"m"}`,
+		``,
+	} {
+		if cfg.PinnedAdvisorInBody([]byte(body)) {
+			t.Fatalf("%s: want not pinned", body)
+		}
+	}
+}
+
+func TestTheBodyPinsAnAdvisorWhoseModelCannotBeRead(t *testing.T) {
+	cfg := pinnedConfig(t)
+	for _, body := range []string{
+		`{"tools":[{"type":"advisor_20260301","name":"advisor"}]}`, // no model
+		advisorTool(`7`),    // not a string
+		advisorTool(`null`), // null
+		`{"tools":[{"type":"advisor_20260301","model":"claude-fable-5-2","model":"claude-mythos-9-1"}]}`, // twice
+		`{"tools":[{"type":"advisor_20260301","\u006dodel":"claude-fable-5-2"}]}`,                        // an escaped name
+		`{"messages":[{"role":"user","content":[{"type":"advisor_note","text":"x"}]}]}`,                  // an advisor_ type of unknown use
+		`{"tools":[{"type":"advisor_20260301","model":"claude-fable-5-2"}]`,                              // invalid JSON
+		`{"tools":{"type":"advisor_20260301","model":"claude-fable-5-2"}}`,                               // tools of another type
+		`{"tools":[],"tools":[{"type":"advisor_20260301","model":"claude-fable-5-2"}]}`,                  // tools twice
+	} {
+		if !cfg.PinnedAdvisorInBody([]byte(body)) {
+			t.Fatalf("%s: an advisor whose model cannot be read must stay pinned", body)
+		}
+	}
+}
+
+func TestWithoutAnAdvisorPinNoBodyIsPinned(t *testing.T) {
+	cfg, err := Parse([]byte(extraBase + extraOne))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.PinnedAdvisorInBody([]byte(advisorTool(`"claude-mythos-9-1"`))) {
+		t.Fatal("without advisor_pin no body is pinned")
+	}
+}
+
+func TestTheInterceptorsVerdictDecidesOverTheBeta(t *testing.T) {
+	cfg := pinnedConfig(t)
+	beta := "oauth-2025-04-20,advisor-tool-2026-03-01"
+	for _, h := range []map[string][]string{
+		{"Anthropic-Beta": {beta}, AdvisorMarker: {"0"}},
+		{"anthropic-beta": {beta}, "x-cpa-balancer-advisor": {" 0 "}},
+		{AdvisorMarker: {"0"}},
+	} {
+		if _, ok := cfg.AdvisorModel(h); ok {
+			t.Fatalf("%v: the interceptor found no advisor of the pinned model, so the beta does not pin", h)
+		}
+	}
+	for _, h := range []map[string][]string{
+		{"Anthropic-Beta": {beta}, AdvisorMarker: {"1"}},
+		{AdvisorMarker: {"1"}},
+		{AdvisorMarker: {"0", "1"}}, // any value but the verdict 0 pins
+		{AdvisorMarker: {"yes"}},
+		{"Anthropic-Beta": {beta}}, // no verdict (the interceptor did not run): the beta pins
+	} {
+		if _, ok := cfg.AdvisorModel(h); !ok {
+			t.Fatalf("%v: want pinned", h)
 		}
 	}
 }

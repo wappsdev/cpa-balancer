@@ -194,40 +194,62 @@ func (e *Engine) pinnedPick(req pluginapi.SchedulerPickRequest) (resp pluginapi.
 		project = e.repos.Of(folder).Project
 	}
 	e.mu.Lock()
-	resp, picked := e.pickPinned(m, req, folder, project, e.now())
+	now := e.now()
+	resp, picked := e.pickPinned(m, req, folder, project, now)
+	var until time.Time
+	if !picked && advisor {
+		until = e.pinReopens(m, e.pinBucket(req.Model), now)
+	}
 	e.mu.Unlock()
 	switch {
 	case picked:
 		return resp, true
 	case advisor:
-		return refuseAdvisor(m.ID), true
+		return refuseAdvisor(m.ID, until), true
 	}
 	return refuseExtra(m.ID), true
+}
+
+// pinReopens is the earliest time one of m's accounts can take a pinned request again by the
+// engine's readings, its reserve spent (a pinned request uses the reserve when nothing else can
+// take it): when its weekly use falls under the final cap and its 5-hour window under its cap. An
+// account CPA holds back, one without a fresh reading, and one the readings let take a request now
+// (CPA did not offer it, for a reason the engine does not know) have no known time; zero when no
+// account has one. Callers hold e.mu.
+func (e *Engine) pinReopens(m config.ExtraModel, b quota.Bucket, now time.Time) time.Time {
+	var first time.Time
+	for _, account := range m.Accounts {
+		i := slices.IndexFunc(e.cfg.Accounts, func(a config.Account) bool { return a.AuthFile == account })
+		if i < 0 {
+			continue
+		}
+		a := e.cfg.Accounts[i]
+		a.Reserve = config.ReserveOff
+		at, ok := policy.Reopens(a, e.snaps[account], true, b, now, e.cfg.Thresholds)
+		if ok && at.After(now) && (first.IsZero() || at.Before(first)) {
+			first = at
+		}
+	}
+	return first
 }
 
 // EarlyRefusal is the reason to end a pinned request before CPA picks an account: none of the
 // pinned accounts can take it by the engine's own readings, so the scheduler would refuse it too,
 // whatever CPA offers. The plugin's interceptor answers it with a client error instead of the 500 a
-// scheduler refusal gets. A request is pinned when it is for an extra model, or carries the advisor
-// (by its headers, or, as the interceptor found, in its body). CPA's own pin is left to the
-// scheduler. ok is false for any request the scheduler may still serve.
-func (e *Engine) EarlyRefusal(model string, headers map[string][]string, advisorInBody bool, metadata map[string]any) (reason string, ok bool) {
+// scheduler refusal gets. A request is pinned when it is for an extra model, or when advisor is set:
+// the interceptor found the pinned advisor in its body (see config.Config.PinnedAdvisorInBody).
+// CPA's own pin is left to the scheduler. ok is false for any request the scheduler may still serve.
+func (e *Engine) EarlyRefusal(model string, advisor bool, metadata map[string]any) (reason string, ok bool) {
 	if pinned, _ := metadata["pinned_auth_id"].(string); pinned != "" {
 		return "", false
 	}
 	m, isExtra := e.cfg.ExtraModel(model)
 	if !isExtra {
 		p := e.cfg.AdvisorPin
-		if p == nil {
+		if p == nil || !advisor {
 			return "", false
 		}
-		var advisor bool
-		if m, advisor = e.cfg.AdvisorModel(headers); !advisor && advisorInBody {
-			m, advisor = e.cfg.ExtraModel(p.Model)
-		}
-		if !advisor {
-			return "", false
-		}
+		m, _ = e.cfg.ExtraModel(p.Model)
 	}
 	now := e.now()
 	e.mu.RLock()
@@ -241,5 +263,5 @@ func (e *Engine) EarlyRefusal(model string, headers map[string][]string, advisor
 	if isExtra {
 		return refuseExtra(m.ID).RejectReason, true
 	}
-	return refuseAdvisor(m.ID).RejectReason, true
+	return refuseAdvisor(m.ID, e.pinReopens(m, b, now)).RejectReason, true
 }

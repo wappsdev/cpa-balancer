@@ -223,33 +223,51 @@ func dispatch(method string, req []byte) (raw []byte) {
 	return ok(map[string]any{})
 }
 
-// markAdvisor is the interceptor's answer for a request that carries the advisor: the marker the
-// scheduler pins it by.
-var markAdvisor = pluginapi.RequestInterceptResponse{Headers: http.Header{config.AdvisorMarker: {"1"}}}
+// markAdvisor is the interceptor's answer for a request that carries the pinned advisor: the marker
+// the scheduler pins it by.
+var markAdvisor = pluginapi.RequestInterceptResponse{Headers: http.Header{config.AdvisorMarker: {config.MarkPinned}}}
 
-// interceptBefore marks a request whose body carries the advisor, before an account is chosen. CPA
-// adds the advisor beta itself only after the pick, so without the marker such a request would
-// pass the pin. Without advisor_pin nothing is marked; with no configuration at all the default
-// rule marks it, and the pick refuses it. A pinned request none of whose accounts can take it is
-// ended here with 429 and an Anthropic error body, rather than by the scheduler's refusal, which
-// CPA answers with 500.
+// noAdvisor is the interceptor's answer for a request whose headers would pin it (the advisor beta,
+// a marker a client sent) while its body carries no advisor of the pinned model.
+var noAdvisor = pluginapi.RequestInterceptResponse{Headers: http.Header{config.AdvisorMarker: {config.MarkNotPinned}}}
+
+// anyModel takes every advisor model: with no configuration the accounts of none are known.
+func anyModel(string) bool { return true }
+
+// interceptBefore gives the scheduler its verdict on the body, before an account is chosen: CPA
+// adds the advisor beta itself only after the pick, and the beta does not say which model the
+// advisor uses. A body with the pinned advisor, or an advisor whose model it cannot read, is marked
+// to be pinned; a request whose headers would pin it otherwise is marked not to be. Without
+// advisor_pin nothing is marked; with no configuration at all every advisor model counts, and the
+// pick refuses the request. A pinned request none of whose accounts can take it is ended here with
+// 429 and an Anthropic error body, rather than by the scheduler's refusal, which CPA answers with
+// 500.
 func interceptBefore(r pluginapi.RequestInterceptRequest) pluginapi.RequestInterceptResponse {
 	e := engineNow()
 	if e == nil {
-		if config.AdvisorInBody(r.Body, config.DefaultAdvisorBeta) {
-			return markAdvisor
-		}
-		return pluginapi.RequestInterceptResponse{}
+		return verdict(r.Headers, config.DefaultAdvisorBeta, config.AdvisorInBody(r.Body, anyModel))
 	}
-	p := e.Config().AdvisorPin
-	marked := p != nil && config.AdvisorInBody(r.Body, p.BetaPrefix)
-	if reason, refused := e.EarlyRefusal(r.Model, r.Headers, marked, r.Metadata); refused {
+	cfg := e.Config()
+	pinned := cfg.PinnedAdvisorInBody(r.Body)
+	if reason, refused := e.EarlyRefusal(r.Model, pinned, r.Metadata); refused {
 		body, _ := json.Marshal(map[string]any{"type": "error", "error": map[string]string{"type": "rate_limit_error", "message": reason}})
 		return pluginapi.RequestInterceptResponse{Terminate: true, StatusCode: http.StatusTooManyRequests,
 			ResponseHeaders: http.Header{"Content-Type": {"application/json"}}, ResponseBody: body}
 	}
-	if marked {
+	if cfg.AdvisorPin == nil {
+		return pluginapi.RequestInterceptResponse{}
+	}
+	return verdict(r.Headers, cfg.AdvisorPin.BetaPrefix, pinned)
+}
+
+// verdict is the marker for a request: pinned, else not pinned when its headers would pin it, else
+// none (CPA's host leaves the request's headers as they are).
+func verdict(headers map[string][]string, prefix string, pinned bool) pluginapi.RequestInterceptResponse {
+	switch {
+	case pinned:
 		return markAdvisor
+	case config.AdvisorRequested(headers, prefix):
+		return noAdvisor
 	}
 	return pluginapi.RequestInterceptResponse{}
 }
