@@ -91,6 +91,10 @@ type Affinity struct {
 	// placed again at its next one, as a session that starts: its prompt cache has expired, so the
 	// move costs none. "0" or empty turns the rule off.
 	MoveIdleAfter string `yaml:"move_idle_after" json:"move_idle_after"`
+	// HoldPins keeps a pinned project's work on its account: when that account cannot take a request
+	// because of a cap or a CPA cooldown, the request is refused with the time the account reopens,
+	// instead of going to another account. Missing quota data never holds. Off by default.
+	HoldPins bool `yaml:"hold_pins,omitempty" json:"hold_pins,omitempty"`
 }
 
 // MoveIdle is MoveIdleAfter as a duration; 0 when the rule is off. Validate has checked it.

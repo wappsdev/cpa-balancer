@@ -228,6 +228,11 @@ func (e *Engine) place(b quota.Bucket, id, root, folder, project string, candida
 	if pinned != "" && usable(pinned) {
 		return use(pinned, pinKind+"_pin")
 	}
+	if pinned != "" && e.cfg.Affinity.HoldPins {
+		if refusal, held := e.holdPinned(pinned, b, now); held {
+			return refusal
+		}
+	}
 	fallback := ReasonFallback
 	if pinned != "" {
 		fallback = pinKind + "_pin_fallback"

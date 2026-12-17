@@ -105,10 +105,16 @@ func NextCap(a config.Account, session bool, resetsAt, now time.Time, th config.
 	return 0, time.Time{}, false
 }
 
+// The Eligibility reasons that mean the balancer cannot judge the account, not that it is at a limit.
+const (
+	NoData    = "no recent quota data"
+	NotListed = "not listed by CPA"
+)
+
 func Eligibility(a config.Account, s Snapshot, listed bool, b quota.Bucket, now time.Time, th config.Thresholds,
 	releaseReserve bool) (bool, string) {
 	if !listed {
-		return false, "not listed by CPA"
+		return false, NotListed
 	}
 	// Before the data check: a credential CPA holds back cannot be probed, so its data goes stale, and
 	// "no recent quota data" would hide the reason.
@@ -120,7 +126,7 @@ func Eligibility(a config.Account, s Snapshot, listed bool, b quota.Bucket, now 
 	}
 	weekly, ok := s.Readings[b]
 	if !ok || weekly.ResetsAt == nil || now.Sub(weekly.ObservedAt) > th.Stale() {
-		return false, "no recent quota data"
+		return false, NoData
 	}
 	limit := th.FinalCap
 	if !releaseReserve {
@@ -156,7 +162,7 @@ func Choose(b quota.Bucket, cfg config.Config, snaps map[string]Snapshot, now ti
 			s, listed := snaps[a.AuthFile]
 			ok, why := Eligibility(a, s, listed, b, now, th, release)
 			notes[a.AuthFile] = why
-			provisional = provisional || why == "no recent quota data" || why == "not listed by CPA"
+			provisional = provisional || why == NoData || why == NotListed
 			if ok {
 				ranked = append(ranked, a.AuthFile)
 			}
