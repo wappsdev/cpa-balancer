@@ -69,3 +69,41 @@ func TestPinRouteRefusesWhatItCannotRead(t *testing.T) {
 		t.Fatal("pin is POST only")
 	}
 }
+
+func TestHoldRouteTakesTheDurationInTheBodyAndAnswersWithTheStatus(t *testing.T) {
+	api := &fakeAPI{}
+	for _, body := range []string{`{"hold":"20m"}`, `{"hold":"0"}`, `{"hold":""}`} {
+		if res := post(api, "/hold", body); res.StatusCode != 200 || string(res.Body) != `{"mode":"apply"}` {
+			t.Fatalf("%s: %d %s", body, res.StatusCode, res.Body)
+		}
+	}
+	if strings.Join(api.holds, ",") != "20m,0," {
+		t.Fatalf("%q", api.holds)
+	}
+}
+
+func TestHoldRouteRefusesWhatItCannotReadOrTheAPIRefuses(t *testing.T) {
+	api := &fakeAPI{}
+	for name, body := range map[string]string{
+		"not json":            `nope`,
+		"empty":               ``,
+		"no hold field":       `{}`,
+		"a number":            `{"hold":20}`,
+		"a bad duration":      `{"hold":"soon"}`,
+		"a body past a bound": `{"hold":"20m","x":"` + strings.Repeat("a", 5000) + `"}`,
+	} {
+		res := post(api, "/hold", body)
+		if res.StatusCode != 400 || len(res.Body) == 0 {
+			t.Errorf("%s: %d %q", name, res.StatusCode, res.Body)
+		}
+	}
+	if res := post(api, "/hold", `{"hold":"soon"}`); !strings.Contains(string(res.Body), "duration") {
+		t.Errorf("the refusal says why: %q", res.Body)
+	}
+	if strings.Join(api.holds, ",") != "soon,soon" {
+		t.Fatalf("only a readable body reaches the API: %q", api.holds)
+	}
+	if call(api, "GET", "/v0/management/plugins/cpa-balancer/hold", nil).StatusCode != 404 {
+		t.Fatal("hold is POST only")
+	}
+}

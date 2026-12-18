@@ -42,6 +42,9 @@ type Affinity struct {
 	// Links are the worktree folders found so far and their main repositories, the least recently used
 	// first, so that a worktree removed from the disk still joins its repository (see affinity.Repos).
 	Links []affinity.Link `json:"links,omitempty"`
+	// HoldPins is affinity.hold_pins as set on the page; it overrides the config's value. "" is not
+	// set (the config's value is used); "0" is set to off.
+	HoldPins string `json:"hold_pins,omitempty"`
 }
 
 // cleanLinks drops the links with an invalid name and the repeats (the later one stays), and keeps
@@ -144,6 +147,16 @@ func (s *State) ClearPin(kind, key string) {
 	}
 }
 
+// SetHold sets affinity.hold_pins from the page: a duration such as "20m", "0" for off, or "" to
+// hand the choice back to the config. A value that is not a duration is refused and changes nothing.
+func (s *State) SetHold(value string) error {
+	if _, err := config.ParseHold(value); err != nil {
+		return err
+	}
+	s.Affinity.HoldPins = value
+	return nil
+}
+
 func compareStrings(a, b string) int {
 	switch {
 	case a < b:
@@ -159,6 +172,9 @@ func compareStrings(a, b string) int {
 // homes and the first pins by name stay).
 func (a *Affinity) normalize() {
 	a.Links = cleanLinks(a.Links)
+	if _, err := config.ParseHold(a.HoldPins); err != nil {
+		a.HoldPins = ""
+	}
 	for project, h := range a.Homes {
 		if h == nil || h.Account == "" || !affinity.ValidProject(project) {
 			delete(a.Homes, project)

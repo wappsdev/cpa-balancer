@@ -131,6 +131,7 @@ function renderStatus(v) {
   $("extra-models-head").hidden = $("extra-models").hidden = !v.extra_models?.length;
   $("extra-models").innerHTML = extraModelsHtml(v.extra_models, short) + advisorPinHtml(v.advisor_pin, short);
   renderSessions(v.sessions);
+  drawHold(v.affinity?.hold);
 
   $("changes").innerHTML = (v.changes || []).slice().reverse().slice(0, 12).map(c => `<li>
       <span class="mark"></span><span class="chip">${esc(c.bucket)}</span>
@@ -798,6 +799,22 @@ function strayPinsHtml(aff, groups, name) {
   return items.length ? `<div class="affinity"><h3>Pins outside this window</h3><ul class="pins">${items.join("")}</ul></div>` : "";
 }
 
+// affinity.hold_pins as the status reports it: how long a pinned project's work waits for its account
+// at a limit before it falls back. "" is the config's own value; "0" is off. Pure, so it is tested.
+const HOLD_CHOICES = ["0", "10m", "20m", "30m", "60m"];
+function holdLabel(v) { return !v || v === "0" ? "off" : v; }
+function holdHtml(h) {
+  if (!h) return "";
+  const picked = h.source === "ui" ? h.value : "";
+  const choices = [["", `use the config (${holdLabel(h.config)})`], ...HOLD_CHOICES.map(v => [v, holdLabel(v)])];
+  if (!choices.some(c => c[0] === picked)) choices.push([picked, picked]);
+  const options = choices.map(([v, label]) => `<option value="${esc(v)}"${v === picked ? " selected" : ""}>${esc(label)}</option>`).join("");
+  return `<span class="hold-text">Hold pinned work at a limit: <b>${esc(holdLabel(h.value))}</b>
+    <span class="faint">${h.source === "ui" ? "set on this page" : "from the config"}</span></span>
+    <select class="select small" id="hold-select" aria-label="Hold pinned work at a limit">${options}</select>
+    <button type="button" class="button" data-hold-save>Save</button>`;
+}
+
 // The rebalance plan, or its result once applied: the projects that move, from → to. A project
 // that stays is only counted. Folder and account names are escaped.
 function rebalanceHtml(res, name, names = {}) {
@@ -848,6 +865,28 @@ function drawSessions() {
   basis.textContent = ultraBasisLine(meter);
   basis.hidden = !basis.textContent;
 }
+
+// The hold control is left alone while the owner is choosing in it: a refresh must not reset it.
+function drawHold(hold) {
+  const box = $("hold-pins");
+  if (box.contains(document.activeElement)) return;
+  box.innerHTML = holdHtml(hold);
+  box.hidden = !hold;
+}
+
+$("hold-pins").addEventListener("click", async e => {
+  const save = e.target.closest("[data-hold-save]");
+  if (!save) return;
+  const hold = $("hold-select").value;
+  save.disabled = true;
+  try {
+    const status = await api("POST", ROUTES + "/hold", { hold });
+    save.blur(); // so the redraw that follows is not held back by the focus
+    renderStatus(status);
+    showError(null);
+  } catch (err) { showError(err); }
+  save.disabled = false;
+});
 
 const pinAccounts = () => (view?.accounts || []).map(a => ({ auth_file: a.auth_file, name: a.name }));
 

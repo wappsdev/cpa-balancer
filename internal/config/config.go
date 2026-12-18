@@ -106,9 +106,13 @@ func (a Affinity) MoveIdle() time.Duration {
 
 // HoldFor is HoldPins as a duration; 0 when the rule is off. Validate has checked it.
 func (a Affinity) HoldFor() time.Duration {
-	d, _ := parseDuration("affinity.hold_pins", a.HoldPins)
+	d, _ := ParseHold(a.HoldPins)
 	return d
 }
+
+// ParseHold checks a hold_pins value, from the config or the page: a Go duration such as "20m",
+// or "0" (or empty) for off.
+func ParseHold(s string) (time.Duration, error) { return parseDuration("affinity.hold_pins", s) }
 
 func parseIdle(s string) (time.Duration, error) { return parseDuration("affinity.move_idle_after", s) }
 
@@ -284,7 +288,7 @@ func (c Config) validateAffinity() error {
 	if _, err := parseIdle(a.MoveIdleAfter); err != nil {
 		return err
 	}
-	if _, err := parseDuration("affinity.hold_pins", a.HoldPins); err != nil {
+	if _, err := ParseHold(a.HoldPins); err != nil {
 		return err
 	}
 	if len(a.FolderPins) > MaxFolderPins {

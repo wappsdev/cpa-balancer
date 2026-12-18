@@ -189,3 +189,50 @@ func TestLoadDropsWhatTheBoundsForbid(t *testing.T) {
 		t.Fatal("the most recently used homes are the ones kept")
 	}
 }
+
+func TestAHoldSetOnThePageSurvivesARestartAndAnOffIsNotUnset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	s := New()
+	if err := s.SetHold("20m"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil || got.Affinity.HoldPins != "20m" {
+		t.Fatalf("%+v %v", got.Affinity, err)
+	}
+	if err := got.SetHold("0"); err != nil || got.Affinity.HoldPins != "0" {
+		t.Fatalf("off is kept as 0, so it still overrides the config: %+v %v", got.Affinity, err)
+	}
+	if err := got.SetHold(""); err != nil || got.Affinity.HoldPins != "" {
+		t.Fatalf("an empty value takes the override away: %+v %v", got.Affinity, err)
+	}
+}
+
+func TestAHoldThatIsNotADurationIsRefusedAndLeavesTheOldOne(t *testing.T) {
+	s := New()
+	if err := s.SetHold("30m"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"soon", "-5m", "20", "1d"} {
+		if err := s.SetHold(bad); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+	if s.Affinity.HoldPins != "30m" {
+		t.Fatalf("a refused value changed the state: %q", s.Affinity.HoldPins)
+	}
+}
+
+func TestNormalizeDropsAHoldThatIsNotADuration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if err := os.WriteFile(path, []byte(`{"affinity":{"hold_pins":"later"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(path)
+	if err != nil || got.Affinity.HoldPins != "" {
+		t.Fatalf("an edited state file must not keep a value nobody can parse: %+v %v", got.Affinity, err)
+	}
+}

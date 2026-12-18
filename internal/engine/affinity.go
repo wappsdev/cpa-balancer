@@ -77,6 +77,8 @@ type AffinityView struct {
 	// Names is the short name the page shows for each folder (see FolderNames). The folder stays the
 	// key of pins and homes; a folder with no entry is shown as it is.
 	Names map[string]string `json:"names"`
+	// Hold is the effective affinity.hold_pins and where it comes from.
+	Hold HoldView `json:"hold"`
 	// ProjectOf is the project each listed folder belongs to: the folder itself, or, for a git
 	// worktree, the main repository's folder. Homes and folder pins are keyed by the project (a pin on
 	// a worktree's own folder holds for it alone); sessions are listed with their own folder.
@@ -229,7 +231,7 @@ func (e *Engine) place(b quota.Bucket, id, root, folder, project string, candida
 		delete(e.held, pinned)
 		return use(pinned, pinKind+"_pin")
 	}
-	if pinned != "" && e.cfg.Affinity.HoldFor() > 0 {
+	if pinned != "" && e.holdFor() > 0 {
 		if refusal, held := e.holdPinned(pinned, b, now); held {
 			return refusal
 		}
@@ -379,6 +381,7 @@ func (e *Engine) affinityView(now time.Time) *AffinityView {
 	for id, p := range e.picks {
 		v.Sessions[id] = p
 	}
+	v.Hold = e.holdView()
 	v.nameFolders(userHome())
 	return v
 }

@@ -58,7 +58,7 @@ func (e *Engine) holdPinned(account string, b quota.Bucket, now time.Time) (plug
 			e.held = map[string]heldSpell{}
 		}
 		e.held[account] = spell
-		end := spell.since.Add(e.cfg.Affinity.HoldFor())
+		end := spell.since.Add(e.holdFor())
 		if !now.Before(end) {
 			return pluginapi.SchedulerPickResponse{}, false
 		}
@@ -71,4 +71,56 @@ func (e *Engine) holdPinned(account string, b quota.Bucket, now time.Time) (plug
 				label(a), why, until.Local().Format("Mon 2 Jan 15:04 MST"))}, true
 	}
 	return pluginapi.SchedulerPickResponse{}, false
+}
+
+// HoldView is the effective affinity.hold_pins for the page.
+type HoldView struct {
+	Value  string `json:"value"`  // what holds now, "0" when off
+	Source string `json:"source"` // ui when set on the page, else config
+	Config string `json:"config"` // the config's own value, "0" when off
+}
+
+// holdText is a hold_pins value as the page shows it: "0" for off.
+func holdText(v string) string {
+	if v == "" {
+		return "0"
+	}
+	return v
+}
+
+// holdSetOnPage is whether the page has set the hold; it then overrides the config's value, off
+// included. Callers hold e.mu.
+func (e *Engine) holdSetOnPage() bool { return e.st.Affinity.HoldPins != "" }
+
+// holdFor is the hold time in force: the page's value when set, else the config's. Callers hold e.mu.
+func (e *Engine) holdFor() time.Duration {
+	if e.holdSetOnPage() {
+		d, _ := config.ParseHold(e.st.Affinity.HoldPins)
+		return d
+	}
+	return e.cfg.Affinity.HoldFor()
+}
+
+// holdView is the status's part about the hold; callers hold e.mu.
+func (e *Engine) holdView() HoldView {
+	v := HoldView{Value: holdText(e.cfg.Affinity.HoldPins), Source: SourceConfig, Config: holdText(e.cfg.Affinity.HoldPins)}
+	if e.holdSetOnPage() {
+		v.Value, v.Source = e.st.Affinity.HoldPins, SourceUI
+	}
+	return v
+}
+
+// SetHold sets affinity.hold_pins from the page and saves at once, as a pin is: a rebuild of the
+// engine must not lose it. "" hands the choice back to the config.
+func (e *Engine) SetHold(value string) error {
+	e.mu.Lock()
+	err := e.st.SetHold(value)
+	if err == nil {
+		e.dirty = true
+	}
+	e.mu.Unlock()
+	if err == nil {
+		e.save()
+	}
+	return err
 }

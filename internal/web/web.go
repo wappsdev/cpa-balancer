@@ -30,6 +30,9 @@ type API interface {
 	// Pin pins a folder ("folder") or a main session ("session") to an account; "" unpins. The
 	// names travel in the body: a folder name is user data and a URL reaches access logs.
 	Pin(kind, key, account string) error
+	// Hold sets affinity.hold_pins from the page: a duration such as "20m", "0" for off, "" to use
+	// the config's value again.
+	Hold(value string) error
 	// Rebalance plans a fresh placement of every project without a folder pin, and carries it out
 	// when apply is set. The plan names folders, so it is an answer, never a URL.
 	Rebalance(apply bool) (any, error)
@@ -62,6 +65,7 @@ var routes = []struct{ method, path string }{
 	{http.MethodPost, "/run"},
 	{http.MethodPost, "/recheck"},
 	{http.MethodPost, "/pin"},
+	{http.MethodPost, "/hold"},
 	{http.MethodPost, "/rebalance"},
 	{http.MethodGet, "/credentials"},
 }
@@ -114,6 +118,15 @@ func Handle(req pluginapi.ManagementRequest, api API) pluginapi.ManagementRespon
 			return text(http.StatusBadRequest, "a pin needs a JSON body of kind, key and account")
 		}
 		if err := api.Pin(body.Kind, body.Key, body.Account); err != nil {
+			return text(http.StatusBadRequest, err.Error())
+		}
+		return jsonResponse(api.Status(), nil)
+	case "POST /hold":
+		var body struct{ Hold *string }
+		if len(req.Body) > maxPinBody || json.Unmarshal(req.Body, &body) != nil || body.Hold == nil {
+			return text(http.StatusBadRequest, "a hold needs a JSON body such as {\"hold\": \"20m\"}; \"0\" turns it off and \"\" uses the config's value")
+		}
+		if err := api.Hold(*body.Hold); err != nil {
 			return text(http.StatusBadRequest, err.Error())
 		}
 		return jsonResponse(api.Status(), nil)

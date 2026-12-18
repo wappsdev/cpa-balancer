@@ -161,3 +161,21 @@ func TestPinsAreSetAndClearedThroughThePluginAPI(t *testing.T) {
 		t.Fatal("an unknown account and a bad folder are refused")
 	}
 }
+
+func TestTheHoldIsSetThroughThePluginAPIAndSurvivesAConfigChange(t *testing.T) {
+	affinitySetup(t, "")
+	if err := (pluginAPI{}).Hold("20m"); err != nil {
+		t.Fatal(err)
+	}
+	if h := (pluginAPI{}).Status().(engine.View).Affinity.Hold; h.Value != "20m" || h.Source != engine.SourceUI {
+		t.Fatalf("%+v", h)
+	}
+	if (pluginAPI{}).Hold("soon") == nil {
+		t.Fatal("a bad duration was accepted")
+	}
+	dir := filepath.Dir(engineNow().Config().StatePath)
+	configureYAML(t, fmt.Sprintf("state_path: %s/state.json\naccounts: [{auth_file: a.json}, {auth_file: b.json}]\nbuckets: {main: [m]}\nmode: shadow\naffinity: {projects_dir: %s/projects, hold_pins: 5m}\n", dir, dir))
+	if h := (pluginAPI{}).Status().(engine.View).Affinity.Hold; h.Value != "20m" || h.Source != engine.SourceUI || h.Config != "5m" {
+		t.Fatalf("the page's value outlives a config change and shows the config's beside it: %+v", h)
+	}
+}

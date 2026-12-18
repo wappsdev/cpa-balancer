@@ -84,6 +84,17 @@ and an account CPA does not list, never hold: a failing usage probe cannot stop 
 folder of any session that must keep running through such a wait (an orchestrator with timers) to
 another account. `0` (the default) turns the hold off.
 
+The hold can also be set on the plugin's page, in the box above the sessions table: off, 10m, 20m,
+30m or 60m. A value set on the page is kept in the plugin's state and **overrides the config's
+`hold_pins`**, off included; the choice "use the config" removes it, and the config's value applies
+again. This differs from pins, where a pin in the config wins and the page refuses to change it: a
+hold is one setting, not one entry per key, so the most recent deliberate change wins, and a config
+that sets `hold_pins` would otherwise leave the page control with no effect. The page shows the value
+in force and whether it comes from the page or the config (`affinity.hold` in `/status`). The
+page's value takes effect at once and survives a restart and a config change. Scripts can set it
+with `POST /hold` and a body such as `{"hold": "20m"}` (`"0"` for off, `""` for the config's value);
+a value that is not a duration is refused with HTTP 400.
+
 An invalid config is not applied: the plugin keeps the previous one and reports
 `config_error` on its page.
 

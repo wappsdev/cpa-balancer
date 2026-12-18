@@ -15,6 +15,15 @@ type fakeAPI struct {
 	rechecked []string
 	pins      []string // kind/key/account of each pin call
 	rebalance []bool   // the apply flag of each rebalance call
+	holds     []string // the value of each hold call
+}
+
+func (f *fakeAPI) Hold(value string) error {
+	f.holds = append(f.holds, value)
+	if value == "soon" {
+		return errors.New("a hold must be a duration such as 20m, or 0 to turn it off")
+	}
+	return nil
 }
 
 func (f *fakeAPI) Rebalance(apply bool) (any, error) {
@@ -120,8 +129,15 @@ func TestRoutes(t *testing.T) {
 
 func TestRegistrationListsEveryRouteAndResource(t *testing.T) {
 	reg := Registration()
-	if len(reg["routes"].([]map[string]any)) != 9 || len(reg["resources"].([]map[string]any)) != len(resources) {
+	if len(reg["routes"].([]map[string]any)) != 10 || len(reg["resources"].([]map[string]any)) != len(resources) {
 		t.Fatalf("%+v", reg)
+	}
+	hold := false
+	for _, r := range reg["routes"].([]map[string]any) {
+		hold = hold || r["Method"] == "POST" && r["Path"] == "/plugins/cpa-balancer/hold"
+	}
+	if !hold {
+		t.Fatal("POST /hold is not registered")
 	}
 	menus := 0
 	for _, r := range reg["resources"].([]map[string]any) {

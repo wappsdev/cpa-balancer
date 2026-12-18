@@ -32,6 +32,7 @@ func TestEveryChangeTheStatusMustShowDropsTheCachedView(t *testing.T) {
 	changes := map[string]func(){
 		"pin":       func() { _ = pluginAPI{}.Pin("session", affinitySession, "b.json") },
 		"clear pin": func() { _ = pluginAPI{}.Pin("session", affinitySession, "") },
+		"hold":      func() { _ = pluginAPI{}.Hold("20m") },
 		"run":       func() { pluginAPI{}.Run() },
 		"recheck":   func() { pluginAPI{}.Recheck("") },
 		"rebalance": func() { _, _ = pluginAPI{}.Rebalance(true) },
@@ -39,7 +40,7 @@ func TestEveryChangeTheStatusMustShowDropsTheCachedView(t *testing.T) {
 			configureYAML(t, "state_path: "+engineNow().Config().StatePath+"\naccounts: [{auth_file: a.json}]\nbuckets: {main: [m]}\n")
 		},
 	}
-	for _, name := range []string{"pin", "clear pin", "run", "recheck", "rebalance", "configure"} {
+	for _, name := range []string{"pin", "clear pin", "hold", "run", "recheck", "rebalance", "configure"} {
 		before := statusStamp(t)
 		time.Sleep(10 * time.Millisecond)
 		changes[name]()

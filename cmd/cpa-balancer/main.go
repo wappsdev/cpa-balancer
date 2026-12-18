@@ -408,6 +408,16 @@ func (pluginAPI) Pin(kind, key, account string) error {
 	return e.SetPin(kind, key, account)
 }
 
+// Hold sets affinity.hold_pins from the page; "" uses the config's value again.
+func (pluginAPI) Hold(value string) error {
+	defer invalidateViews()
+	e := engineNow()
+	if e == nil {
+		return errors.New("not configured")
+	}
+	return e.SetHold(value)
+}
+
 // Rebalance plans a fresh placement of the projects without a folder pin, and applies it when asked.
 func (pluginAPI) Rebalance(apply bool) (any, error) {
 	if apply {
