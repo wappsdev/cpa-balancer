@@ -67,19 +67,22 @@ The config lives in CPA's config file under `plugins.configs.cpa-balancer`:
             folder_pins: {my-folder: claude-xxxxxxxx-first@example.com.json}   # optional
             session_pins: {<main session id>: claude-xxxxxxxx-second@example.com.json}   # optional
             move_idle_after: 60m   # a session idle for longer is placed again at its next request; "0" turns it off
-            hold_pins: false       # true: a pinned project's work waits for its account at a limit instead of moving (see below)
+            hold_pins: 0           # e.g. 20m: a pinned project's work waits up to this long for its account at a limit (see below)
           fill:
             enabled: true        # false: a new project goes to the account with the most room, as before
             min_room: 10         # percent of the weekly window under the cap; less is not a fill target
 
 **Holding pinned work (`affinity.hold_pins`).** By default a pin holds until its account cannot take a
-request, then the request falls back to another account (`folder_pin_fallback`). With `hold_pins: true`
+request, then the request falls back to another account (`folder_pin_fallback`). With `hold_pins: 20m`
 a request whose pinned account is at a limit (a weekly or 5-hour cap, or a CPA cooldown) is refused
-instead (code `pinned_account_held`; CPA answers HTTP 500 with the reason and the time the account
-reopens), so a project that should spend one account's quota never spends another's. Missing or stale
-quota data, and an account CPA does not list, never hold: a failing usage probe cannot stop the work.
-Pin the folder of any session that must keep running through such a wait (an orchestrator with
-timers) to another account.
+instead (code `pinned_account_held`; CPA answers HTTP 500 with the reason and the time the hold ends),
+for up to 20 minutes after the balancer first saw that limit. After that the project's requests fall
+back as usual, so work already in flight finishes on another account instead of waiting for a distant
+reset. When the account reopens, the pin takes the work again, and its next limit starts a new hold.
+The start of a hold is kept in memory: a restart of CPA starts it again. Missing or stale quota data,
+and an account CPA does not list, never hold: a failing usage probe cannot stop the work. Pin the
+folder of any session that must keep running through such a wait (an orchestrator with timers) to
+another account. `0` (the default) turns the hold off.
 
 An invalid config is not applied: the plugin keeps the previous one and reports
 `config_error` on its page.

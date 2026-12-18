@@ -59,6 +59,7 @@ type Engine struct {
 	picks       map[string]SessionPick // each recent session's last pick, in memory only; bounded
 	starts      map[string]started     // the account each recent main session started on, under fill; in memory, bounded
 	pinStarts   map[string]started     // the pinned account each recent main session started on, per extra model; in memory, bounded
+	held        map[string]heldSpell   // each pinned account's current spell at a limit, for affinity.hold_pins; in memory
 	loads       map[string]int64       // each project's tokens over the last 7 days, read by Tick; placement weighs the homes by it
 	loadsAt     time.Time
 }

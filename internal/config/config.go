@@ -91,10 +91,11 @@ type Affinity struct {
 	// placed again at its next one, as a session that starts: its prompt cache has expired, so the
 	// move costs none. "0" or empty turns the rule off.
 	MoveIdleAfter string `yaml:"move_idle_after" json:"move_idle_after"`
-	// HoldPins keeps a pinned project's work on its account: when that account cannot take a request
-	// because of a cap or a CPA cooldown, the request is refused with the time the account reopens,
-	// instead of going to another account. Missing quota data never holds. Off by default.
-	HoldPins bool `yaml:"hold_pins,omitempty" json:"hold_pins,omitempty"`
+	// HoldPins is a Go duration ("20m"). When a pinned project's account reaches a limit (a cap or a
+	// CPA cooldown), its requests are refused for up to this long after the limit was first seen,
+	// so the work waits for its account; after that they fall back to another account as usual.
+	// Missing quota data never holds. "0" or empty turns the rule off (the default).
+	HoldPins string `yaml:"hold_pins,omitempty" json:"hold_pins,omitempty"`
 }
 
 // MoveIdle is MoveIdleAfter as a duration; 0 when the rule is off. Validate has checked it.
@@ -103,13 +104,21 @@ func (a Affinity) MoveIdle() time.Duration {
 	return d
 }
 
-func parseIdle(s string) (time.Duration, error) {
+// HoldFor is HoldPins as a duration; 0 when the rule is off. Validate has checked it.
+func (a Affinity) HoldFor() time.Duration {
+	d, _ := parseDuration("affinity.hold_pins", a.HoldPins)
+	return d
+}
+
+func parseIdle(s string) (time.Duration, error) { return parseDuration("affinity.move_idle_after", s) }
+
+func parseDuration(key, s string) (time.Duration, error) {
 	if s == "" || s == "0" {
 		return 0, nil
 	}
 	d, err := time.ParseDuration(s)
 	if err != nil || d < 0 {
-		return 0, fmt.Errorf("affinity.move_idle_after must be a duration such as 60m, or 0 to turn it off")
+		return 0, fmt.Errorf("%s must be a duration such as 60m, or 0 to turn it off", key)
 	}
 	return d, nil
 }
@@ -273,6 +282,9 @@ func (c Config) validateAffinity() error {
 		return fmt.Errorf("affinity.projects_dir must not be empty")
 	}
 	if _, err := parseIdle(a.MoveIdleAfter); err != nil {
+		return err
+	}
+	if _, err := parseDuration("affinity.hold_pins", a.HoldPins); err != nil {
 		return err
 	}
 	if len(a.FolderPins) > MaxFolderPins {

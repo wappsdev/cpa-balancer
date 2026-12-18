@@ -148,17 +148,18 @@ func (e *Engine) newSession(root, project string, offered map[string]bool, now t
 }
 
 // Inherit takes over what the engine it replaces kept in memory about recent sessions: where each
-// went and where each started, so a config change does not move a running session. An engine of
-// another state file is another set of homes, so nothing is taken from it.
+// went, where each started and which pinned account is held since when, so a config change does not
+// move a running session. An engine of another state file is another set of homes, so nothing is
+// taken from it.
 func (e *Engine) Inherit(prev *Engine) {
 	if prev.cfg.StatePath != e.cfg.StatePath {
 		return
 	}
 	prev.mu.RLock()
-	picks, starts, pinStarts := maps.Clone(prev.picks), maps.Clone(prev.starts), maps.Clone(prev.pinStarts)
+	picks, starts, pinStarts, held := maps.Clone(prev.picks), maps.Clone(prev.starts), maps.Clone(prev.pinStarts), maps.Clone(prev.held)
 	prev.mu.RUnlock()
 	e.mu.Lock()
-	e.picks, e.starts, e.pinStarts = picks, starts, pinStarts
+	e.picks, e.starts, e.pinStarts, e.held = picks, starts, pinStarts, held
 	e.mu.Unlock()
 }
 

@@ -3,13 +3,14 @@ package engine
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wappsdev/cpa-balancer/internal/state"
 )
 
 func TestHoldPinsRefusesInsteadOfFallingBackWhileThePinnedAccountIsAtALimit(t *testing.T) {
 	w := newWorld(t, W, G)
-	w.cfg.Affinity.HoldPins = true
+	w.cfg.Affinity.HoldPins = "20m"
 	w.folder("-work-alpha", 1)
 	w.start()
 	w.twoAccounts()
@@ -53,7 +54,7 @@ func TestWithoutHoldPinsAFullPinnedAccountStillFallsBack(t *testing.T) {
 
 func TestHoldPinsNeverHoldsOnMissingQuotaData(t *testing.T) {
 	w := newWorld(t, W, G)
-	w.cfg.Affinity.HoldPins = true
+	w.cfg.Affinity.HoldPins = "20m"
 	w.folder("-work-alpha", 1)
 	w.start()
 	w.use(W, 10, 140, 0) // only W has readings; G has none
@@ -62,5 +63,61 @@ func TestHoldPinsNeverHoldsOnMissingQuotaData(t *testing.T) {
 	}
 	if resp := w.e.Pick(w.req(Opus, 1, "", W, G, X)); resp.Reject {
 		t.Fatalf("no data on the pinned account must not stop the work: %+v", resp)
+	}
+}
+
+func TestHoldPinsLetsTheWorkFallBackOnceTheHoldTimeHasPassed(t *testing.T) {
+	w := newWorld(t, W, G)
+	w.cfg.Affinity.HoldPins = "20m"
+	w.folder("-work-alpha", 1)
+	w.start()
+	w.twoAccounts()
+	if err := w.e.SetPin(state.PinFolder, "-work-alpha", G); err != nil {
+		t.Fatal(err)
+	}
+	w.use(G, 10, 90, 99) // the 5-hour window is full; it resets in 3 hours
+	if r := w.e.Pick(w.req(Opus, 1, "", W, G, X)); !r.Reject {
+		t.Fatalf("the work waits first: %+v", r)
+	}
+	w.clock.t = w.clock.t.Add(19 * time.Minute)
+	w.use(G, 10, 90, 99)
+	if r := w.e.Pick(w.req(Opus, 1, "", W, G, X)); !r.Reject {
+		t.Fatalf("still held within 20 minutes: %+v", r)
+	}
+	w.clock.t = w.clock.t.Add(2 * time.Minute)
+	w.use(G, 10, 90, 99)
+	if r := w.e.Pick(w.req(Opus, 1, "", W, G, X)); r.Reject || r.AuthID != W {
+		t.Fatalf("after 20 minutes the work goes to another account: %+v", r)
+	}
+	// the window resets and fills again: a new spell holds again
+	w.clock.t = w.clock.t.Add(3 * time.Hour)
+	w.use(G, 10, 90, 0)
+	if got := w.pick(1); got != G {
+		t.Fatalf("back on its account after the reset: %q", got)
+	}
+	w.use(G, 10, 90, 99)
+	if r := w.e.Pick(w.req(Opus, 1, "", W, G, X)); !r.Reject {
+		t.Fatalf("a new limit holds again from the start: %+v", r)
+	}
+}
+
+func TestHoldPinsStartsANewSpellWhenTheAccountReopenedWithoutAPinnedRequest(t *testing.T) {
+	w := newWorld(t, W, G)
+	w.cfg.Affinity.HoldPins = "20m"
+	w.folder("-work-alpha", 1)
+	w.start()
+	w.twoAccounts()
+	if err := w.e.SetPin(state.PinFolder, "-work-alpha", G); err != nil {
+		t.Fatal(err)
+	}
+	w.use(G, 10, 90, 99)
+	if r := w.e.Pick(w.req(Opus, 1, "", W, G, X)); !r.Reject {
+		t.Fatalf("held: %+v", r)
+	}
+	// 4 hours later the old window reset long ago and the new one is full again
+	w.clock.t = w.clock.t.Add(4 * time.Hour)
+	w.use(G, 10, 90, 99)
+	if r := w.e.Pick(w.req(Opus, 1, "", W, G, X)); !r.Reject {
+		t.Fatalf("an old spell must not count against a new limit: %+v", r)
 	}
 }

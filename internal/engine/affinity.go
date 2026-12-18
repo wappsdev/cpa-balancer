@@ -226,9 +226,10 @@ func (e *Engine) place(b quota.Bucket, id, root, folder, project string, candida
 	}
 	pinKind, pinned := e.pinFor(root, folder, project)
 	if pinned != "" && usable(pinned) {
+		delete(e.held, pinned)
 		return use(pinned, pinKind+"_pin")
 	}
-	if pinned != "" && e.cfg.Affinity.HoldPins {
+	if pinned != "" && e.cfg.Affinity.HoldFor() > 0 {
 		if refusal, held := e.holdPinned(pinned, b, now); held {
 			return refusal
 		}
