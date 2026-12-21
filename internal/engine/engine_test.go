@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -143,7 +144,7 @@ func warm(e *Engine, now time.Time, gSession float64) {
 func TestPickFollowsDecisionAndCandidates(t *testing.T) {
 	c := &clock{t0}
 	e := New(testConfig(t), newHost(), c.now, nil)
-	if got := pick(e, Opus, W, G); got != delegate {
+	if got := pick(e, Opus, W, G); !reflect.DeepEqual(got, delegate) {
 		t.Fatalf("without data the pick must be delegated, got %+v", got)
 	}
 	warm(e, t0, 30)
@@ -156,12 +157,12 @@ func TestPickFollowsDecisionAndCandidates(t *testing.T) {
 	if got := pick(e, Fable, W, G); got.AuthID != G {
 		t.Fatalf("fable pick %+v", got)
 	}
-	if got := pick(e, "claude-haiku-4-5-20251001", W, G); got != delegate {
+	if got := pick(e, "claude-haiku-4-5-20251001", W, G); !reflect.DeepEqual(got, delegate) {
 		t.Fatalf("model outside buckets must be delegated, got %+v", got)
 	}
 	codex := e.Pick(pluginapi.SchedulerPickRequest{Providers: []string{"codex"}, Model: Opus,
 		Candidates: []pluginapi.SchedulerAuthCandidate{{ID: "codex-x.json"}}})
-	if codex != delegate {
+	if !reflect.DeepEqual(codex, delegate) {
 		t.Fatalf("non-Claude must be delegated, got %+v", codex)
 	}
 }
@@ -192,7 +193,7 @@ func TestShadowModeAlwaysDelegates(t *testing.T) {
 	cfg.Mode = "shadow"
 	e := New(cfg, newHost(), (&clock{t0}).now, nil)
 	warm(e, t0, 30)
-	if got := pick(e, Opus, W, G); got != delegate {
+	if got := pick(e, Opus, W, G); !reflect.DeepEqual(got, delegate) {
 		t.Fatalf("got %+v", got)
 	}
 }
@@ -330,7 +331,7 @@ func TestPausedDelegatesAndSkipsProbesAndAnchors(t *testing.T) {
 	if s, _ := rec.Query("24h", t0); len(s.Events) != 0 {
 		t.Fatalf("paused must not record switch events: %+v", s.Events)
 	}
-	if got := pick(e, Opus, W, G); got != delegate {
+	if got := pick(e, Opus, W, G); !reflect.DeepEqual(got, delegate) {
 		t.Fatalf("paused must delegate, got %+v", got)
 	}
 	if len(h.httpCalls) != 0 || len(h.execs) != 0 {

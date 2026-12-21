@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -369,7 +370,7 @@ func TestAnUnknownSessionIsLeftToTheExistingOrder(t *testing.T) {
 	if len(w.e.Status().Affinity.Homes) != 0 {
 		t.Fatal("an unknown session makes no home")
 	}
-	if w.e.Pick(w.req(Opus, 0, "", W, G)) != existing {
+	if !reflect.DeepEqual(w.e.Pick(w.req(Opus, 0, "", W, G)), existing) {
 		t.Fatal("a request without a session is unchanged")
 	}
 }
@@ -421,7 +422,7 @@ func TestShadowAndPausedDelegateWithoutPlacing(t *testing.T) {
 		w.folder("-work-alpha", 1)
 		w.start()
 		w.twoAccounts()
-		if got := w.e.Pick(w.req(Opus, 1, "", W, G)); got != delegate {
+		if got := w.e.Pick(w.req(Opus, 1, "", W, G)); !reflect.DeepEqual(got, delegate) {
 			t.Fatalf("%s: %+v", name, got)
 		}
 		if len(w.e.Status().Affinity.Homes) != 0 {

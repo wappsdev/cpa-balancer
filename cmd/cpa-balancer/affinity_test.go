@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"testing"
 	"time"
@@ -87,7 +88,7 @@ func TestASchedulerPickOnTheWireUsesTheSessionsProject(t *testing.T) {
 		t.Fatalf("%+v", v.Affinity)
 	}
 	// a session of no known folder is unchanged
-	if got := pickViaWire(t, http.Header{"X-Claude-Code-Session-Id": {"99999999-2222-3333-4444-555555555555"}}); got != pickViaWire(t, http.Header{}) {
+	if got := pickViaWire(t, http.Header{"X-Claude-Code-Session-Id": {"99999999-2222-3333-4444-555555555555"}}); !reflect.DeepEqual(got, pickViaWire(t, http.Header{})) {
 		t.Fatalf("%+v", got)
 	}
 }

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -153,7 +154,7 @@ func TestOtherModelsAreNotTouchedByExtraModels(t *testing.T) {
 	w := extraWorld(t)
 	for _, session := range []int{0, 1} {
 		want := plain.e.Pick(plain.req(Opus, session, "", W, G, X))
-		if got := w.e.Pick(w.req(Opus, session, "", W, G, X)); got != want || got.AuthID == "" {
+		if got := w.e.Pick(w.req(Opus, session, "", W, G, X)); !reflect.DeepEqual(got, want) || got.AuthID == "" {
 			t.Fatalf("session %d: a bucket model is balanced as before: got %+v, want %+v", session, got, want)
 		}
 	}

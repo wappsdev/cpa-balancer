@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -98,7 +99,7 @@ func TestAHeaderGroupsASessionEvenWhenNothingIsPlaced(t *testing.T) {
 		mod(&w.cfg)
 		rec := history.NewRecorder(t.TempDir())
 		w.e = New(w.cfg, newHost(), w.clock.now, rec)
-		if got := w.e.Pick(w.rootReq(1, "/home/u/proj")); got != delegate {
+		if got := w.e.Pick(w.rootReq(1, "/home/u/proj")); !reflect.DeepEqual(got, delegate) {
 			t.Fatalf("%s: %+v", name, got)
 		}
 		if len(w.e.Status().Affinity.Homes) != 0 {
