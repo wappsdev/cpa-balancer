@@ -4,7 +4,7 @@ go 1.26.10
 
 require gopkg.in/yaml.v3 v3.0.1
 
-require github.com/router-for-me/CLIProxyAPI/v8 v8.1.33
+require github.com/router-for-me/CLIProxyAPI/v8 v8.1.35
 
 require (
 	github.com/gin-gonic/gin v1.10.1
