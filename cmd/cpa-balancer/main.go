@@ -92,6 +92,10 @@ func cachedView(name string, c *viewcache.Cache[any]) (any, error) {
 	return v, err
 }
 
+// mu guards the pointers below. It is held only to read or swap them: every pick takes it.
+// building is held for as long as a configuration is being applied, which reads files.
+var building sync.Mutex
+
 var (
 	mu         sync.Mutex
 	current    *engine.Engine
@@ -103,6 +107,9 @@ var (
 	host       hostClient
 	ticks      sync.WaitGroup // the first tick of each engine, so that a test can wait for it
 )
+
+// newEngine builds an engine; a test swaps it for one that waits or panics.
+var newEngine = engine.New
 
 // alertNotifier reads the alert channels from CPA's environment once, at the first engine; nil when
 // none is set (it logs that once). Engines made by a later config change share it.
@@ -309,54 +316,7 @@ func configure(req []byte) []byte {
 		return fail(err)
 	}
 	cfg, err := config.Parse(lr.ConfigYAML)
-	mu.Lock()
-	unchanged := current != nil && configYAML == string(lr.ConfigYAML)
-	mu.Unlock()
-	switch {
-	case err != nil:
-		host.Log("error", "cpa-balancer: "+err.Error()+"; keeping the previous configuration")
-		mu.Lock()
-		configErr = err.Error()
-		mu.Unlock()
-	case unchanged:
-		// CPA re-sends the same config several times at startup; keep the running engine,
-		// but restart the loop if a quiesce stopped it (a rolled-back hot replacement).
-		mu.Lock()
-		configErr = ""
-		if stop == nil {
-			stop = make(chan struct{})
-			go loop(stop)
-		}
-		mu.Unlock()
-	default:
-		// The new engine reads the state file, so what the running one has not saved yet (a project
-		// placed in the last half minute) is written first.
-		if running := engineNow(); running != nil {
-			running.Shutdown()
-		}
-		mu.Lock()
-		// The recorder outlives engines: a config change must not drop the open history slot.
-		if recorder == nil {
-			recorder = history.NewRecorder(filepath.Join(filepath.Dir(cfg.StatePath), "history"))
-			transcript = filepath.Join(filepath.Dir(cfg.StatePath), transcripts.Dir)
-		}
-		e := engine.New(cfg, host, time.Now, recorder)
-		e.SetNotifier(alertNotifier())
-		previous := current
-		if previous != nil {
-			e.Inherit(previous) // a running session stays where it started across a config change
-		}
-		current, configYAML, configErr = e, string(lr.ConfigYAML), ""
-		if stop == nil {
-			stop = make(chan struct{})
-			go loop(stop)
-		}
-		mu.Unlock()
-		if previous != nil {
-			previous.Retire()
-		}
-		ticks.Go(safeTick)
-	}
+	apply(cfg, err, string(lr.ConfigYAML))
 	invalidateViews() // the engine or the config error the views were built from may be gone
 	return ok(map[string]any{
 		"schema_version": pluginabi.SchemaVersion,
@@ -365,6 +325,105 @@ func configure(req []byte) []byte {
 		"capabilities": map[string]bool{"scheduler": true, "scheduler_across_priorities": true,
 			"usage_plugin": true, "management_api": true, "model_registrar": true, "request_interceptor": true},
 	})
+}
+
+// apply puts a configuration in force: a rejected one is only reported, the same one again keeps the
+// running engine, a new one gets a new engine.
+func apply(cfg config.Config, parseErr error, yaml string) {
+	building.Lock()
+	defer building.Unlock()
+	switch {
+	case parseErr != nil:
+		host.Log("error", "cpa-balancer: "+parseErr.Error()+"; keeping the previous configuration")
+		reject(parseErr.Error())
+	case !keep(yaml):
+		rebuild(cfg, yaml)
+	}
+}
+
+func reject(why string) {
+	mu.Lock()
+	defer mu.Unlock()
+	configErr = why
+}
+
+// keep reports whether the running engine was built from yaml. CPA re-sends the same config several
+// times at startup; the engine stays, and the loop is restarted if a quiesce stopped it (a
+// rolled-back hot replacement).
+func keep(yaml string) bool {
+	mu.Lock()
+	defer mu.Unlock()
+	if current == nil || configYAML != yaml {
+		return false
+	}
+	configErr = ""
+	startLoop()
+	return true
+}
+
+// startLoop starts the tick loop unless it runs; callers hold mu.
+func startLoop() {
+	if stop == nil {
+		stop = make(chan struct{})
+		go loop(stop)
+	}
+}
+
+// rebuild builds the engine of a new configuration and puts it in place of the running one. The
+// engine reads the state file and a week of history, so it is built outside mu, and the running
+// engine answers the picks meanwhile. Callers hold building.
+func rebuild(cfg config.Config, yaml string) {
+	// The new engine reads the state file, so what the running one has not saved yet (a project
+	// placed in the last half minute) is written first.
+	if running := installed(); running != nil {
+		running.Shutdown()
+	}
+	e := newEngine(cfg, host, time.Now, recorderFor(cfg))
+	e.SetNotifier(alertNotifier())
+	if previous := swap(e, yaml); previous != nil {
+		previous.Retire()
+	}
+	ticks.Go(safeTick)
+}
+
+// recorderFor is the history recorder, made for the first configuration. It outlives engines: a
+// config change must not drop the open history slot.
+func recorderFor(cfg config.Config) *history.Recorder {
+	mu.Lock()
+	defer mu.Unlock()
+	if recorder == nil {
+		recorder = history.NewRecorder(filepath.Join(filepath.Dir(cfg.StatePath), "history"))
+		transcript = filepath.Join(filepath.Dir(cfg.StatePath), transcripts.Dir)
+	}
+	return recorder
+}
+
+// swap makes e the running engine and returns the one it replaces.
+func swap(e *engine.Engine, yaml string) (previous *engine.Engine) {
+	mu.Lock()
+	defer mu.Unlock()
+	previous = current
+	if previous != nil {
+		e.Inherit(previous) // a running session stays where it started across a config change
+	}
+	current, configYAML, configErr = e, yaml, ""
+	startLoop()
+	return previous
+}
+
+// loaded is what the page's read routes answer from.
+func loaded() (e *engine.Engine, cfgErr string, rec *history.Recorder, transcriptDir string) {
+	mu.Lock()
+	defer mu.Unlock()
+	return current, configErr, recorder, transcript
+}
+
+// settled is the engine a change from the page goes to, once no configuration is being applied: an
+// engine that is being built has read the state file already, and would write over a change made to
+// the running one. The caller calls done when the change is made.
+func settled() (e *engine.Engine, done func()) {
+	building.Lock()
+	return installed(), building.Unlock
 }
 
 // pluginAPI answers the page's routes from the running engine.
@@ -381,9 +440,7 @@ func (pluginAPI) Status() any {
 // buildStatus assembles the status view. The engine's lock is held only inside e.Status, which
 // reads memory; the history is read after it is released.
 func buildStatus() (any, error) {
-	mu.Lock()
-	e, cfgErr, rec := current, configErr, recorder
-	mu.Unlock()
+	e, cfgErr, rec, _ := loaded()
 	if e == nil {
 		return map[string]string{"error": "not configured", "config_error": cfgErr}, nil
 	}
@@ -399,7 +456,8 @@ func buildStatus() (any, error) {
 // the pin itself is named in an error.
 func (pluginAPI) Pin(kind, key, account string) error {
 	defer invalidateViews()
-	e := engineNow()
+	e, done := settled()
+	defer done()
 	if e == nil {
 		return errors.New("not configured")
 	}
@@ -412,7 +470,8 @@ func (pluginAPI) Pin(kind, key, account string) error {
 // Hold sets affinity.hold_pins from the page; "" uses the config's value again.
 func (pluginAPI) Hold(value string) error {
 	defer invalidateViews()
-	e := engineNow()
+	e, done := settled()
+	defer done()
 	if e == nil {
 		return errors.New("not configured")
 	}
@@ -422,7 +481,8 @@ func (pluginAPI) Hold(value string) error {
 // Right sets when an account's unused reset right ends; nil removes it.
 func (pluginAPI) Right(account string, until *time.Time) error {
 	defer invalidateViews()
-	e := engineNow()
+	e, done := settled()
+	defer done()
 	if e == nil {
 		return errors.New("not configured")
 	}
@@ -434,7 +494,8 @@ func (pluginAPI) Rebalance(apply bool) (any, error) {
 	if apply {
 		defer invalidateViews()
 	}
-	e := engineNow()
+	e, done := settled()
+	defer done()
 	if e == nil {
 		return nil, errors.New("not configured")
 	}
@@ -442,9 +503,7 @@ func (pluginAPI) Rebalance(apply bool) (any, error) {
 }
 
 func (pluginAPI) History(rangeName string) (any, error) {
-	mu.Lock()
-	rec := recorder
-	mu.Unlock()
+	_, _, rec, _ := loaded()
 	if rec == nil {
 		return nil, errors.New("not configured")
 	}
@@ -459,9 +518,7 @@ func (pluginAPI) Transcripts(rangeName string) (any, error) {
 	if !ok {
 		return nil, errors.New("range must be one of 7d, 30d")
 	}
-	mu.Lock()
-	dir := transcript
-	mu.Unlock()
+	_, _, _, dir := loaded()
 	if dir == "" {
 		return nil, errors.New("not configured")
 	}
@@ -472,9 +529,7 @@ func (pluginAPI) Transcripts(rangeName string) (any, error) {
 func (pluginAPI) Outlook() (any, error) { return cachedView("outlook", outlookView) }
 
 func buildOutlook() (any, error) {
-	mu.Lock()
-	e, rec := current, recorder
-	mu.Unlock()
+	e, _, rec, _ := loaded()
 	if e == nil || rec == nil {
 		return nil, errors.New("not configured")
 	}
@@ -510,7 +565,18 @@ func (pluginAPI) Credentials() (any, error) {
 	return web.ClaudeCredentials(files), nil
 }
 
+// engineNow is the running engine; nil with no accepted configuration. While the first engine is
+// being built it waits for it: CPA's own order would pass the pins by.
 func engineNow() *engine.Engine {
+	if e := installed(); e != nil {
+		return e
+	}
+	building.Lock()
+	defer building.Unlock()
+	return installed()
+}
+
+func installed() *engine.Engine {
 	mu.Lock()
 	defer mu.Unlock()
 	return current
@@ -543,16 +609,23 @@ func safeTick() {
 
 func shutdown() {
 	defer invalidateViews()
-	mu.Lock()
-	e, done := current, stop
-	stop = nil
-	mu.Unlock()
+	building.Lock() // an engine being built would start the loop again
+	defer building.Unlock()
+	e, done := stopLoop()
 	if done != nil {
 		close(done)
 	}
 	if e != nil {
 		e.Shutdown()
 	}
+}
+
+func stopLoop() (*engine.Engine, chan struct{}) {
+	mu.Lock()
+	defer mu.Unlock()
+	done := stop
+	stop = nil
+	return current, done
 }
 
 // callHost invokes a host callback; it lives here because the C helpers are static to this file.

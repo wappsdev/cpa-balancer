@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
@@ -74,6 +75,8 @@ func Load(path string) (*State, error) {
 	if s.Accounts == nil {
 		s.Accounts = map[string]*Account{}
 	}
+	// a null entry is a nil pointer that every reader would dereference
+	maps.DeleteFunc(s.Accounts, func(_ string, a *Account) bool { return a == nil })
 	s.Affinity.normalize()
 	return s, nil
 }

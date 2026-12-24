@@ -169,12 +169,13 @@ func (e *Engine) Inherit(prev *Engine) {
 	if prev.cfg.StatePath != e.cfg.StatePath {
 		return
 	}
-	prev.mu.RLock()
-	picks, starts, pinStarts, held := maps.Clone(prev.picks), maps.Clone(prev.starts), maps.Clone(prev.pinStarts), maps.Clone(prev.held)
-	prev.mu.RUnlock()
-	e.mu.Lock()
-	e.picks, e.starts, e.pinStarts, e.held = picks, starts, pinStarts, held
-	e.mu.Unlock()
+	var picks map[string]SessionPick
+	var starts, pinStarts map[string]started
+	var held map[string]heldSpell
+	prev.rlocked(func() {
+		picks, starts, pinStarts, held = maps.Clone(prev.picks), maps.Clone(prev.starts), maps.Clone(prev.pinStarts), maps.Clone(prev.held)
+	})
+	e.locked(func() { e.picks, e.starts, e.pinStarts, e.held = picks, starts, pinStarts, held })
 }
 
 // startOn notes the account a main session runs on under fill.

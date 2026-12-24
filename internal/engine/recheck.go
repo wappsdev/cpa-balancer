@@ -32,10 +32,13 @@ func (e *Engine) Recheck(only string) []RecheckResult {
 		if only != "" && a.AuthFile != only {
 			continue
 		}
-		e.mu.RLock()
-		cred, listed := e.credentials[a.AuthFile]
-		retryAfter := e.st.Account(a.AuthFile).RetryAfter
-		e.mu.RUnlock()
+		var cred credential
+		var listed bool
+		var retryAfter time.Time
+		e.rlocked(func() {
+			cred, listed = e.credentials[a.AuthFile]
+			retryAfter = e.st.Account(a.AuthFile).RetryAfter
+		})
 		r := RecheckResult{AuthFile: a.AuthFile, AuthIndex: cred.index, Locked: cred.unavailable && !cred.disabled, Disabled: cred.disabled}
 		switch {
 		case !listed:
@@ -51,9 +54,7 @@ func (e *Engine) Recheck(only string) []RecheckResult {
 		e.refreshPlan(a.AuthFile, cred.index, now)
 		out = append(out, r)
 	}
-	e.mu.Lock()
-	e.recompute(now)
-	e.mu.Unlock()
+	e.locked(func() { e.recompute(now) })
 	e.save()
 	return out
 }

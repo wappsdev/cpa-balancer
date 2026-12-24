@@ -113,12 +113,12 @@ func (e *Engine) holdView() HoldView {
 // SetHold sets affinity.hold_pins from the page and saves at once, as a pin is: a rebuild of the
 // engine must not lose it. "" hands the choice back to the config.
 func (e *Engine) SetHold(value string) error {
-	e.mu.Lock()
-	err := e.st.SetHold(value)
-	if err == nil {
-		e.dirty = true
-	}
-	e.mu.Unlock()
+	var err error
+	e.locked(func() {
+		if err = e.st.SetHold(value); err == nil {
+			e.dirty = true
+		}
+	})
 	if err == nil {
 		e.save()
 	}

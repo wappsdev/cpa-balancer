@@ -340,12 +340,12 @@ func (e *Engine) editPin(kind, key string, edit func(*state.State) error) error 
 	if _, ok := inConfig[key]; ok {
 		return fmt.Errorf("this pin is set in the config; change it there")
 	}
-	e.mu.Lock()
-	err := edit(e.st)
-	if err == nil {
-		e.dirty = true
-	}
-	e.mu.Unlock()
+	var err error
+	e.locked(func() {
+		if err = edit(e.st); err == nil {
+			e.dirty = true
+		}
+	})
 	if err == nil {
 		e.save()
 	}

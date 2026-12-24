@@ -3,6 +3,7 @@ package history
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -87,6 +88,13 @@ func (s *Slot) account(name string) *AccountSlot {
 		s.Accounts[name] = a
 	}
 	return a
+}
+
+// dropNulls removes the null entries a damaged or edited line can hold: each would be a nil pointer
+// to every reader.
+func (s *Slot) dropNulls() {
+	maps.DeleteFunc(s.Accounts, func(_ string, a *AccountSlot) bool { return a == nil })
+	maps.DeleteFunc(s.Sessions, func(_ string, ss *SessionSlot) bool { return ss == nil })
 }
 
 // Recorder is shared by every engine instance, so a reconfiguration does not lose the open slot.
@@ -266,7 +274,10 @@ func (r *Recorder) readSlots(from, to time.Time) ([]*Slot, int) {
 			var s Slot
 			if json.Unmarshal(line, &s) != nil {
 				skipped++
-			} else if !s.T.Before(from) && s.T.Before(to) && !inMemory[s.T] {
+				return
+			}
+			s.dropNulls()
+			if !s.T.Before(from) && s.T.Before(to) && !inMemory[s.T] {
 				out = append(out, &s)
 			}
 		})

@@ -17,16 +17,16 @@ const (
 func (e *Engine) checkPlans(now time.Time) {
 	type job struct{ name, index string }
 	var jobs []job
-	e.mu.RLock()
-	for _, a := range e.cfg.Accounts {
-		cred, ok := e.credentials[a.AuthFile]
-		acc := e.st.Accounts[a.AuthFile]
-		if !ok || (acc != nil && now.Sub(acc.PlanCheckedAt) < planEvery) {
-			continue
+	e.rlocked(func() {
+		for _, a := range e.cfg.Accounts {
+			cred, ok := e.credentials[a.AuthFile]
+			acc := e.st.Accounts[a.AuthFile]
+			if !ok || (acc != nil && now.Sub(acc.PlanCheckedAt) < planEvery) {
+				continue
+			}
+			jobs = append(jobs, job{a.AuthFile, cred.index})
 		}
-		jobs = append(jobs, job{a.AuthFile, cred.index})
-	}
-	e.mu.RUnlock()
+	})
 	for _, j := range jobs {
 		e.refreshPlan(j.name, j.index, now)
 	}

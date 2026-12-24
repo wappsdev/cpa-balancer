@@ -193,14 +193,15 @@ func (e *Engine) pinnedPick(req pluginapi.SchedulerPickRequest) (resp pluginapi.
 		folder, _ = e.projects.Folder(root)
 		project = e.repos.Of(folder).Project
 	}
-	e.mu.Lock()
-	now := e.now()
-	resp, picked := e.pickPinned(m, req, folder, project, now)
+	var picked bool
 	var until time.Time
-	if !picked && advisor {
-		until = e.pinReopens(m, e.pinBucket(req.Model), now)
-	}
-	e.mu.Unlock()
+	e.locked(func() {
+		now := e.now()
+		resp, picked = e.pickPinned(m, req, folder, project, now)
+		if !picked && advisor {
+			until = e.pinReopens(m, e.pinBucket(req.Model), now)
+		}
+	})
 	switch {
 	case picked:
 		return resp, true

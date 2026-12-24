@@ -38,12 +38,12 @@ func (e *Engine) readLoads(now time.Time) (loads map[string]int64, ok bool) {
 // lock can tell (from what is known, see isWorktree) a home stored under a worktree's folder. It
 // reads the disk, so callers hold no lock.
 func (e *Engine) knowHomes() {
-	e.mu.RLock()
-	keys := make([]string, 0, len(e.st.Affinity.Homes))
-	for key := range e.st.Affinity.Homes {
-		keys = append(keys, key)
-	}
-	e.mu.RUnlock()
+	var keys []string
+	e.rlocked(func() {
+		for key := range e.st.Affinity.Homes {
+			keys = append(keys, key)
+		}
+	})
 	for _, key := range keys {
 		e.repos.Of(key)
 	}
@@ -61,9 +61,7 @@ func (e *Engine) refreshLoads(now time.Time) {
 	if !ok {
 		return
 	}
-	e.mu.Lock()
-	e.loads, e.loadsAt = loads, now
-	e.mu.Unlock()
+	e.locked(func() { e.loads, e.loadsAt = loads, now })
 }
 
 func (e *Engine) loadsDue(now time.Time) bool {

@@ -56,9 +56,7 @@ func clockText(at, now time.Time) string {
 
 // SetNotifier sets where alerts go; nil turns them off. Call it before the first Tick.
 func (e *Engine) SetNotifier(n alert.Notifier) {
-	e.mu.Lock()
-	e.notifier = n
-	e.mu.Unlock()
+	e.locked(func() { e.notifier = n })
 }
 
 // alertLogins tells the owner once when an account's login fails, and forgets it when the login
@@ -67,31 +65,32 @@ func (e *Engine) SetNotifier(n alert.Notifier) {
 func (e *Engine) alertLogins() {
 	type pending struct{ file, text string }
 	var todo []pending
-	e.mu.Lock()
-	notifier := e.notifier
-	for _, a := range e.cfg.Accounts {
-		cred, listed := e.credentials[a.AuthFile]
-		if !listed {
-			continue
+	var notifier alert.Notifier
+	e.locked(func() {
+		notifier = e.notifier
+		for _, a := range e.cfg.Accounts {
+			cred, listed := e.credentials[a.AuthFile]
+			if !listed {
+				continue
+			}
+			acc := e.st.Account(a.AuthFile)
+			switch {
+			case !cred.loginFailed && acc.LoginAlerted:
+				acc.LoginAlerted = false
+				e.dirty = true
+			case cred.loginFailed && !acc.LoginAlerted && notifier != nil:
+				todo = append(todo, pending{a.AuthFile, fmt.Sprintf("%s: %s. CPA keeps it out of rotation until you log in again.", e.cfg.Names()[a.AuthFile], cred.why)})
+			}
 		}
-		acc := e.st.Account(a.AuthFile)
-		switch {
-		case !cred.loginFailed && acc.LoginAlerted:
-			acc.LoginAlerted = false
-			e.dirty = true
-		case cred.loginFailed && !acc.LoginAlerted && notifier != nil:
-			todo = append(todo, pending{a.AuthFile, fmt.Sprintf("%s: %s. CPA keeps it out of rotation until you log in again.", e.cfg.Names()[a.AuthFile], cred.why)})
-		}
-	}
-	e.mu.Unlock()
+	})
 	for _, p := range todo {
 		if err := notifier.Notify("An account needs a new login", p.text); err != nil {
 			e.host.Log("warn", "cpa-balancer: login alert not sent: "+err.Error())
 			continue
 		}
-		e.mu.Lock()
-		e.st.Account(p.file).LoginAlerted = true
-		e.dirty = true
-		e.mu.Unlock()
+		e.locked(func() {
+			e.st.Account(p.file).LoginAlerted = true
+			e.dirty = true
+		})
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wappsdev/cpa-balancer/internal/alert"
 	"github.com/wappsdev/cpa-balancer/internal/plan"
 	"github.com/wappsdev/cpa-balancer/internal/policy"
 	"github.com/wappsdev/cpa-balancer/internal/probe"
@@ -55,11 +56,11 @@ func (e *Engine) due(account string, weekly, now time.Time) (at time.Time, right
 // so callers hold no lock.
 func (e *Engine) readPaces(now time.Time) map[string]float64 {
 	size := map[string]float64{}
-	e.mu.RLock()
-	for _, a := range e.cfg.Accounts {
-		size[a.AuthFile] = e.size(a.AuthFile)
-	}
-	e.mu.RUnlock()
+	e.rlocked(func() {
+		for _, a := range e.cfg.Accounts {
+			size[a.AuthFile] = e.size(a.AuthFile)
+		}
+	})
 	points, unpriced := map[string]float64{}, map[string]float64{}
 	var known, units float64
 	for _, root := range e.ReadSessions(now).FiveHour.AllRoots {
@@ -100,9 +101,10 @@ func (e *Engine) size(account string) float64 {
 
 // refreshHomes plans the projects when it is time to. It reads the disk before it takes the lock.
 func (e *Engine) refreshHomes(now time.Time) {
-	e.mu.RLock()
-	wait := !e.cfg.Fill.Enabled || e.cfg.Mode != "apply" || e.rec == nil || now.Sub(e.plannedAt) < assignEvery
-	e.mu.RUnlock()
+	var wait bool
+	e.rlocked(func() {
+		wait = !e.cfg.Fill.Enabled || e.cfg.Mode != "apply" || e.rec == nil || now.Sub(e.plannedAt) < assignEvery
+	})
 	if wait {
 		return
 	}
@@ -116,16 +118,13 @@ func (e *Engine) refreshHomes(now time.Time) {
 }
 
 func (e *Engine) measureShares(now time.Time) {
-	e.mu.RLock()
-	fresh := e.rec == nil || now.Sub(e.sharesAt) < shareEvery
-	e.mu.RUnlock()
+	var fresh bool
+	e.rlocked(func() { fresh = e.rec == nil || now.Sub(e.sharesAt) < shareEvery })
 	if fresh {
 		return
 	}
 	shares := e.rec.WindowShare(now)
-	e.mu.Lock()
-	e.shares, e.sharesAt = shares, now
-	e.mu.Unlock()
+	e.locked(func() { e.shares, e.sharesAt = shares, now })
 }
 
 // perHour is the most of an account's week, in percent, that its 5-hour limit lets through in an
@@ -240,12 +239,12 @@ func (e *Engine) SetRight(account string, until *time.Time) error {
 	if until != nil && (!until.After(now) || until.After(now.Add(maxRight))) {
 		return fmt.Errorf("the end of a reset right has to be in the next %d days", int(maxRight.Hours()/24))
 	}
-	e.mu.Lock()
-	acc := e.st.Account(account)
-	acc.ResetRight, acc.RightAlert = until, 0
-	e.dirty = true
-	e.plannedAt = time.Time{} // the order of the accounts changed: plan at the next tick
-	e.mu.Unlock()
+	e.locked(func() {
+		acc := e.st.Account(account)
+		acc.ResetRight, acc.RightAlert = until, 0
+		e.dirty = true
+		e.plannedAt = time.Time{} // the order of the accounts changed: plan at the next tick
+	})
 	e.save()
 	return nil
 }
@@ -284,39 +283,40 @@ func (e *Engine) alertRights(now time.Time) {
 		until             time.Time
 	}
 	var todo []pending
-	e.mu.RLock()
-	notifier := e.notifier
-	for _, a := range e.cfg.Accounts {
-		acc, r := e.st.Accounts[a.AuthFile], e.snaps[a.AuthFile].Readings[quota.Main]
-		if notifier == nil || acc == nil || acc.ResetRight == nil || r.ResetsAt == nil || r.Util < rightWorth {
-			continue
+	var notifier alert.Notifier
+	e.rlocked(func() {
+		notifier = e.notifier
+		for _, a := range e.cfg.Accounts {
+			acc, r := e.st.Accounts[a.AuthFile], e.snaps[a.AuthFile].Readings[quota.Main]
+			if notifier == nil || acc == nil || acc.ResetRight == nil || r.ResetsAt == nil || r.Util < rightWorth {
+				continue
+			}
+			left, stage := acc.ResetRight.Sub(now), 0
+			switch {
+			case left <= 0:
+			case left <= rightLast:
+				stage = 2
+			case left <= rightSoon || r.Util >= policy.Cap(a, *r.ResetsAt, now, e.cfg.Thresholds)-rightNearFull:
+				stage = 1
+			}
+			if stage > acc.RightAlert {
+				name := e.cfg.Names()[a.AuthFile]
+				todo = append(todo, pending{a.AuthFile, "Use the reset right of " + name + " now", fmt.Sprintf("%s has used %.0f%% of its week. Its reset right ends %s (in %s); using it sets the use back to 0.",
+					name, math.Floor(r.Util), acc.ResetRight.Local().Format("Mon 2 Jan 15:04"), leftText(left)), stage, *acc.ResetRight})
+			}
 		}
-		left, stage := acc.ResetRight.Sub(now), 0
-		switch {
-		case left <= 0:
-		case left <= rightLast:
-			stage = 2
-		case left <= rightSoon || r.Util >= policy.Cap(a, *r.ResetsAt, now, e.cfg.Thresholds)-rightNearFull:
-			stage = 1
-		}
-		if stage > acc.RightAlert {
-			name := e.cfg.Names()[a.AuthFile]
-			todo = append(todo, pending{a.AuthFile, "Use the reset right of " + name + " now", fmt.Sprintf("%s has used %.0f%% of its week. Its reset right ends %s (in %s); using it sets the use back to 0.",
-				name, math.Floor(r.Util), acc.ResetRight.Local().Format("Mon 2 Jan 15:04"), leftText(left)), stage, *acc.ResetRight})
-		}
-	}
-	e.mu.RUnlock()
+	})
 	for _, p := range todo {
 		if err := notifier.Notify(p.title, p.text); err != nil {
 			e.host.Log("warn", "cpa-balancer: reset right alert not sent: "+err.Error())
 			continue
 		}
-		e.mu.Lock()
-		if acc := e.st.Account(p.file); acc.ResetRight != nil && acc.ResetRight.Equal(p.until) { // not changed meanwhile
-			acc.RightAlert = p.stage
-			e.dirty = true
-		}
-		e.mu.Unlock()
+		e.locked(func() {
+			if acc := e.st.Account(p.file); acc.ResetRight != nil && acc.ResetRight.Equal(p.until) { // not changed meanwhile
+				acc.RightAlert = p.stage
+				e.dirty = true
+			}
+		})
 	}
 }
 

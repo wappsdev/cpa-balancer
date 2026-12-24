@@ -69,6 +69,21 @@ type Engine struct {
 	sharesAt    time.Time
 }
 
+// locked and rlocked run f under the engine's lock. dispatch and safeTick recover a panic and carry
+// on, and a lock left held would then stop every pick: so a region takes the lock through one of
+// these, or defers the unlock itself.
+func (e *Engine) locked(f func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	f()
+}
+
+func (e *Engine) rlocked(f func()) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	f()
+}
+
 var delegate = pluginapi.SchedulerPickResponse{DelegateBuiltin: pluginapi.SchedulerBuiltinFillFirst, Handled: true}
 
 func New(cfg config.Config, host Host, now func() time.Time, rec *history.Recorder) *Engine {
@@ -84,9 +99,7 @@ func New(cfg config.Config, host Host, now func() time.Time, rec *history.Record
 			e.projects.Restore(root.ID, root.Project, root.Last)
 		}
 	}
-	e.mu.Lock()
-	e.recompute(now())
-	e.mu.Unlock()
+	e.locked(func() { e.recompute(now()) })
 	return e
 }
 
@@ -246,29 +259,25 @@ func (e *Engine) Tick() {
 	e.refreshCredentials()
 	defer e.record(now)
 	if e.cfg.Paused {
-		e.mu.Lock()
-		e.recompute(now)
-		e.mu.Unlock()
+		e.locked(func() { e.recompute(now) })
 		e.alertRights(now)
 		e.save()
 		return
 	}
 	e.probeDue(now, nil)
-	e.mu.Lock()
-	e.recompute(now)
 	// Accounts switched to here or by OnUsage since the last tick, if they are still chosen.
 	switched := map[string]bool{}
-	for account := range e.switchedTo {
-		if account == e.st.Active[quota.Main].Account || account == e.st.Active[quota.Fable].Account {
-			switched[account] = true
-		}
-	}
-	e.switchedTo = map[string]bool{}
-	e.mu.Unlock()
-	if len(switched) > 0 && e.probeDue(now, switched) {
-		e.mu.Lock()
+	e.locked(func() {
 		e.recompute(now)
-		e.mu.Unlock()
+		for account := range e.switchedTo {
+			if account == e.st.Active[quota.Main].Account || account == e.st.Active[quota.Fable].Account {
+				switched[account] = true
+			}
+		}
+		e.switchedTo = map[string]bool{}
+	})
+	if len(switched) > 0 && e.probeDue(now, switched) {
+		e.locked(func() { e.recompute(now) })
 	}
 	e.anchorIdle(now)
 	e.checkPlans(now)
@@ -294,9 +303,7 @@ func (e *Engine) refreshCredentials() {
 			creds[f.ID] = credential{index: f.AuthIndex, unavailable: f.Disabled || f.Unavailable, disabled: f.Disabled, why: why, loginFailed: loginFailed}
 		}
 	}
-	e.mu.Lock()
-	e.credentials = creds
-	e.mu.Unlock()
+	e.locked(func() { e.credentials = creds })
 	e.alertLogins()
 }
 
@@ -308,60 +315,60 @@ func (e *Engine) probeDue(now time.Time, onlySwitched map[string]bool) bool {
 	if len(e.cfg.FableShareModels()) > 0 { // the Fable/Mythos share is read only here
 		weekly = append(weekly, quota.Fable)
 	}
-	e.mu.RLock()
-	for _, a := range e.cfg.Accounts {
-		cred, ok := e.credentials[a.AuthFile]
-		if !ok || (onlySwitched != nil && !onlySwitched[a.AuthFile]) {
-			continue
-		}
-		snap, acc := e.snaps[a.AuthFile], e.st.Accounts[a.AuthFile]
-		var lastProbe, retryAfter time.Time
-		if acc != nil {
-			lastProbe, retryAfter = acc.LastProbe, acc.RetryAfter
-		}
-		// Data is only as fresh as the oldest weekly bucket; a missing one counts as stale.
-		var reference time.Time
-		for i, b := range weekly {
-			r, ok := snap.Readings[b]
-			if !ok {
-				reference = time.Time{}
-				break
+	e.rlocked(func() {
+		for _, a := range e.cfg.Accounts {
+			cred, ok := e.credentials[a.AuthFile]
+			if !ok || (onlySwitched != nil && !onlySwitched[a.AuthFile]) {
+				continue
 			}
-			if i == 0 || r.ObservedAt.Before(reference) {
-				reference = r.ObservedAt
+			snap, acc := e.snaps[a.AuthFile], e.st.Accounts[a.AuthFile]
+			var lastProbe, retryAfter time.Time
+			if acc != nil {
+				lastProbe, retryAfter = acc.LastProbe, acc.RetryAfter
+			}
+			// Data is only as fresh as the oldest weekly bucket; a missing one counts as stale.
+			var reference time.Time
+			for i, b := range weekly {
+				r, ok := snap.Readings[b]
+				if !ok {
+					reference = time.Time{}
+					break
+				}
+				if i == 0 || r.ObservedAt.Before(reference) {
+					reference = r.ObservedAt
+				}
+			}
+			estimated := false
+			for _, r := range snap.Readings {
+				estimated = estimated || r.Source == "estimate"
+			}
+			if probe.Due(now, lastProbe, retryAfter, reference, estimated, onlySwitched != nil) {
+				jobs = append(jobs, job{a.AuthFile, cred.index})
 			}
 		}
-		estimated := false
-		for _, r := range snap.Readings {
-			estimated = estimated || r.Source == "estimate"
-		}
-		if probe.Due(now, lastProbe, retryAfter, reference, estimated, onlySwitched != nil) {
-			jobs = append(jobs, job{a.AuthFile, cred.index})
-		}
-	}
-	e.mu.RUnlock()
+	})
 
 	anySuccess := false
 	for _, j := range jobs {
 		res := e.runProbe(j.index, now)
-		e.mu.Lock()
-		acc := e.st.Account(j.name)
-		acc.LastProbe, acc.RetryAfter = now, res.RetryAfter
-		if res.Err != nil {
-			e.host.Log("warn", fmt.Sprintf("cpa-balancer: probe %s failed: %v", j.name, res.Err))
-		} else {
-			acc.Probe = res.Readings
-			acc.NoFiveHour, acc.NoFable = !res.Limits[quota.Session], !res.Limits[quota.Fable]
-			session, has := res.Readings[quota.Session]
-			if !acc.AnchorMainModel && policy.AnchorDidNotStartWindow(session, has, acc.AnchorReading, acc.LastAnchor) {
-				acc.AnchorMainModel = true
-				e.host.Log("warn", fmt.Sprintf("cpa-balancer: anchor %s: Haiku did not start the 5-hour window; using %s from now on",
-					j.name, e.cfg.Anchor.FallbackModel))
+		e.locked(func() {
+			acc := e.st.Account(j.name)
+			acc.LastProbe, acc.RetryAfter = now, res.RetryAfter
+			if res.Err != nil {
+				e.host.Log("warn", fmt.Sprintf("cpa-balancer: probe %s failed: %v", j.name, res.Err))
+			} else {
+				acc.Probe = res.Readings
+				acc.NoFiveHour, acc.NoFable = !res.Limits[quota.Session], !res.Limits[quota.Fable]
+				session, has := res.Readings[quota.Session]
+				if !acc.AnchorMainModel && policy.AnchorDidNotStartWindow(session, has, acc.AnchorReading, acc.LastAnchor) {
+					acc.AnchorMainModel = true
+					e.host.Log("warn", fmt.Sprintf("cpa-balancer: anchor %s: Haiku did not start the 5-hour window; using %s from now on",
+						j.name, e.cfg.Anchor.FallbackModel))
+				}
+				anySuccess = true
 			}
-			anySuccess = true
-		}
-		e.dirty = true
-		e.mu.Unlock()
+			e.dirty = true
+		})
 	}
 	return anySuccess
 }
@@ -383,13 +390,14 @@ func (e *Engine) runProbe(index string, now time.Time) probe.Result {
 }
 
 func (e *Engine) anchorIdle(now time.Time) {
-	e.mu.RLock()
 	last, retry, useMain := map[string]time.Time{}, map[string]time.Time{}, map[string]bool{}
-	for name, acc := range e.st.Accounts {
-		last[name], retry[name], useMain[name] = acc.LastAnchor, acc.AnchorRetryAfter, acc.AnchorMainModel
-	}
-	targets := policy.AnchorTargets(e.decision, e.snaps, e.cfg, now, last, retry)
-	e.mu.RUnlock()
+	var targets []string
+	e.rlocked(func() {
+		for name, acc := range e.st.Accounts {
+			last[name], retry[name], useMain[name] = acc.LastAnchor, acc.AnchorRetryAfter, acc.AnchorMainModel
+		}
+		targets = policy.AnchorTargets(e.decision, e.snaps, e.cfg, now, last, retry)
+	})
 
 	anchored := false
 	for _, name := range targets {
@@ -399,32 +407,30 @@ func (e *Engine) anchorIdle(now time.Time) {
 		}
 		req := anchor.Request(name, useMain[name], e.cfg.Anchor.Model, e.cfg.Anchor.FallbackModel)
 		resp, err := e.host.ModelExecute(req)
-		e.mu.Lock()
-		acc := e.st.Account(name)
-		acc.LastAnchor, acc.AnchorRetryAfter = now, time.Time{}
-		switch {
-		case err != nil:
-			e.host.Log("warn", fmt.Sprintf("cpa-balancer: anchor %s failed: %v", name, err))
-		case resp.StatusCode != http.StatusOK:
-			if seconds, errAtoi := strconv.Atoi(resp.Headers.Get("Retry-After")); errAtoi == nil {
-				acc.AnchorRetryAfter = now.Add(time.Duration(seconds) * time.Second)
+		e.locked(func() {
+			acc := e.st.Account(name)
+			acc.LastAnchor, acc.AnchorRetryAfter = now, time.Time{}
+			switch {
+			case err != nil:
+				e.host.Log("warn", fmt.Sprintf("cpa-balancer: anchor %s failed: %v", name, err))
+			case resp.StatusCode != http.StatusOK:
+				if seconds, errAtoi := strconv.Atoi(resp.Headers.Get("Retry-After")); errAtoi == nil {
+					acc.AnchorRetryAfter = now.Add(time.Duration(seconds) * time.Second)
+				}
+				e.host.Log("warn", fmt.Sprintf("cpa-balancer: anchor %s failed: HTTP %d", name, resp.StatusCode))
+			default:
+				if r, ok := anchor.WindowReading(resp, now); ok {
+					acc.AnchorReading = &r
+				}
+				e.host.Log("info", fmt.Sprintf("cpa-balancer: anchored %s with %s", name, req.Model))
+				e.rec.AddEvent(history.Event{At: now, Kind: "anchor", Account: name, Model: req.Model})
+				anchored = true
 			}
-			e.host.Log("warn", fmt.Sprintf("cpa-balancer: anchor %s failed: HTTP %d", name, resp.StatusCode))
-		default:
-			if r, ok := anchor.WindowReading(resp, now); ok {
-				acc.AnchorReading = &r
-			}
-			e.host.Log("info", fmt.Sprintf("cpa-balancer: anchored %s with %s", name, req.Model))
-			e.rec.AddEvent(history.Event{At: now, Kind: "anchor", Account: name, Model: req.Model})
-			anchored = true
-		}
-		e.dirty = true
-		e.mu.Unlock()
+			e.dirty = true
+		})
 	}
 	if anchored {
-		e.mu.Lock()
-		e.recompute(now)
-		e.mu.Unlock()
+		e.locked(func() { e.recompute(now) })
 	}
 }
 
@@ -453,9 +459,7 @@ func (e *Engine) Shutdown() { e.save() }
 // running must not write its older state over the new engine's.
 func (e *Engine) Retire() {
 	e.save()
-	e.mu.Lock()
-	e.retired = true
-	e.mu.Unlock()
+	e.locked(func() { e.retired = true })
 }
 
 // record stores the end-of-tick levels and writes closed history slots.
@@ -463,31 +467,32 @@ func (e *Engine) record(now time.Time) {
 	if e.rec == nil {
 		return
 	}
-	e.mu.RLock()
-	active := map[string]string{
-		string(quota.Main): e.st.Active[quota.Main].Account, string(quota.Fable): e.st.Active[quota.Fable].Account,
-	}
+	var active map[string]string
 	levels := map[string]history.Levels{}
-	for _, a := range e.cfg.Accounts {
-		snap := e.snaps[a.AuthFile]
-		var l history.Levels
-		weekly := func(b quota.Bucket) (*float64, *float64) {
-			r, ok := snap.Readings[b]
-			if !ok || r.ResetsAt == nil {
-				return nil, nil
+	e.rlocked(func() {
+		active = map[string]string{
+			string(quota.Main): e.st.Active[quota.Main].Account, string(quota.Fable): e.st.Active[quota.Fable].Account,
+		}
+		for _, a := range e.cfg.Accounts {
+			snap := e.snaps[a.AuthFile]
+			var l history.Levels
+			weekly := func(b quota.Bucket) (*float64, *float64) {
+				r, ok := snap.Readings[b]
+				if !ok || r.ResetsAt == nil {
+					return nil, nil
+				}
+				util, limit := r.Util, policy.Cap(a, *r.ResetsAt, now, e.cfg.Thresholds)
+				return &util, &limit
 			}
-			util, limit := r.Util, policy.Cap(a, *r.ResetsAt, now, e.cfg.Thresholds)
-			return &util, &limit
+			l.Main, l.MainCap = weekly(quota.Main)
+			l.Fable, l.FableCap = weekly(quota.Fable)
+			if s, ok := snap.Readings[quota.Session]; ok && s.Running(now) {
+				util := s.Util
+				l.Session, l.SessionOpen = &util, true
+			}
+			levels[a.AuthFile] = l
 		}
-		l.Main, l.MainCap = weekly(quota.Main)
-		l.Fable, l.FableCap = weekly(quota.Fable)
-		if s, ok := snap.Readings[quota.Session]; ok && s.Running(now) {
-			util := s.Util
-			l.Session, l.SessionOpen = &util, true
-		}
-		levels[a.AuthFile] = l
-	}
-	e.mu.RUnlock()
+	})
 	e.rec.Snapshot(now, active, levels)
 	if err := e.rec.Flush(now); err != nil {
 		e.host.Log("warn", "cpa-balancer: history not written: "+err.Error())
