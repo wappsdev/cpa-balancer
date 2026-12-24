@@ -298,7 +298,9 @@ Management Center → **Account Balancer** (sign in with "Remember password"):
 
 State: `~/.cli-proxy-api/cpa-balancer/state.json`. History (90 days of 5-minute slots):
 `~/.cli-proxy-api/cpa-balancer/history/`. Log lines go to CPA's log with the prefix
-`cpa-balancer:`.
+`cpa-balancer:`. A state file that cannot be read (broken, or larger than 16 MB) is renamed to
+`state.json.bad-<time>` and the balancer starts empty; the log line says so. The pins, hold and
+reset rights set on the page are in that copy.
 
 ## Sessions
 

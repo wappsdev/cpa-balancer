@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/wappsdev/cpa-balancer/internal/atomicfile"
 	"github.com/wappsdev/cpa-balancer/internal/history"
 	"github.com/wappsdev/cpa-balancer/internal/lines"
 )
@@ -164,7 +165,7 @@ func Write(dir string, rows map[Key]history.Traffic, titles map[string]Title, no
 			}
 			out = append(append(out, line...), '\n')
 		}
-		if err := replace(path, out); err != nil {
+		if err := atomicfile.Replace(path, out); err != nil {
 			return err
 		}
 	}
@@ -245,7 +246,7 @@ func writeTitles(dir string, titles map[string]Title) error {
 		}
 		return nil
 	}
-	return replace(path, out)
+	return atomicfile.Replace(path, out)
 }
 
 func compareBool(a, b bool) int {
@@ -256,28 +257,6 @@ func compareBool(a, b bool) int {
 		return -1
 	}
 	return 1
-}
-
-// replace writes data to path through a temporary file in the same directory.
-func replace(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".write-*")
-	if err != nil {
-		return err
-	}
-	_, werr := tmp.Write(data)
-	if cerr := tmp.Close(); werr == nil {
-		werr = cerr
-	}
-	if werr == nil {
-		werr = os.Chmod(tmp.Name(), 0o600)
-	}
-	if werr == nil {
-		werr = os.Rename(tmp.Name(), path)
-	}
-	if werr != nil {
-		os.Remove(tmp.Name())
-	}
-	return werr
 }
 
 // Session is one session in a Summary. Total is its use with its subagents', without advisors;

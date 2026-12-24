@@ -19,6 +19,9 @@ const (
 	Retention  = 90 * 24 * time.Hour
 	dateLayout = "2006-01-02"
 	maxPending = 288 // a day of unwritten slots; older ones are dropped while writes keep failing
+	// maxDayLines is how many lines of one day file are read: a day has 288 slots, and a restart or a
+	// second writer adds few.
+	maxDayLines = 5 * 288
 )
 
 type Traffic struct {
@@ -217,15 +220,31 @@ func (r *Recorder) appendSlot(s *Slot) error {
 			return err
 		}
 	}
-	f, err := os.OpenFile(filepath.Join(r.dir, s.T.Format(dateLayout)+".jsonl"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(filepath.Join(r.dir, s.T.Format(dateLayout)+".jsonl"), os.O_CREATE|os.O_APPEND|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(append(line, '\n')); err != nil {
+	line = append(line, '\n')
+	if torn(f) {
+		line = append([]byte{'\n'}, line...)
+	}
+	if _, err := f.Write(line); err != nil {
 		f.Close()
 		return err
 	}
 	return f.Close()
+}
+
+// torn reports whether the file ends inside a line: a write that a full disk cut short. The next
+// line must not be written onto it, or both are lost.
+func torn(f *os.File) bool {
+	info, err := f.Stat()
+	if err != nil || info.Size() == 0 {
+		return false
+	}
+	last := []byte{0}
+	_, err = f.ReadAt(last, info.Size()-1)
+	return err == nil && last[0] != '\n'
 }
 
 func (r *Recorder) prune(now time.Time) {
@@ -270,7 +289,12 @@ func (r *Recorder) readSlots(from, to time.Time) ([]*Slot, int) {
 		if err != nil {
 			continue
 		}
+		read := 0
 		bad, err := lines.Each(f, MaxLine, func(line []byte) {
+			if read++; read > maxDayLines {
+				skipped++
+				return
+			}
 			var s Slot
 			if json.Unmarshal(line, &s) != nil {
 				skipped++

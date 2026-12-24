@@ -45,6 +45,7 @@ type Engine struct {
 	rec  *history.Recorder // shared across engines; nil disables history
 
 	tickMu      sync.Mutex // serializes Tick
+	saveMu      sync.Mutex // serializes the writes of the state file, so an older state cannot land last
 	mu          sync.RWMutex
 	st          *state.State
 	credentials map[string]credential // auth file -> host view
@@ -82,6 +83,9 @@ func (e *Engine) rlocked(f func()) {
 	defer e.mu.RUnlock()
 	f()
 }
+
+// writeState writes the state file; a test swaps it for one that waits.
+var writeState = state.Write
 
 var delegate = pluginapi.SchedulerPickResponse{DelegateBuiltin: pluginapi.SchedulerBuiltinFillFirst, Handled: true}
 
@@ -436,20 +440,36 @@ func (e *Engine) anchorIdle(now time.Time) {
 
 // Save persists state if anything changed.
 func (e *Engine) save() {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if links, changed := e.repos.Take(); changed {
-		e.st.Affinity.Links = links
-		e.dirty = true
+	e.saveMu.Lock()
+	defer e.saveMu.Unlock()
+	e.write()
+}
+
+// write is save under saveMu. The state is encoded under e.mu and written outside it: the file is
+// synced to disk, and no pick waits for that.
+func (e *Engine) write() {
+	var data []byte
+	var err error
+	e.locked(func() {
+		if links, changed := e.repos.Take(); changed {
+			e.st.Affinity.Links = links
+			e.dirty = true
+		}
+		if !e.dirty || e.retired {
+			return
+		}
+		if data, err = e.st.Encode(); err == nil {
+			e.dirty = false
+		}
+	})
+	if err == nil && data != nil {
+		if err = writeState(e.cfg.StatePath, data); err != nil {
+			e.locked(func() { e.dirty = true })
+		}
 	}
-	if !e.dirty || e.retired {
-		return
-	}
-	if err := e.st.Save(e.cfg.StatePath); err != nil {
+	if err != nil {
 		e.host.Log("warn", "cpa-balancer: state not saved: "+err.Error())
-		return
 	}
-	e.dirty = false
 }
 
 // Shutdown persists state before the plugin is unloaded or replaced.
@@ -458,7 +478,9 @@ func (e *Engine) Shutdown() { e.save() }
 // Retire is the last save of an engine that another one has replaced: a tick of it that is still
 // running must not write its older state over the new engine's.
 func (e *Engine) Retire() {
-	e.save()
+	e.saveMu.Lock()
+	defer e.saveMu.Unlock()
+	e.write()
 	e.locked(func() { e.retired = true })
 }
 

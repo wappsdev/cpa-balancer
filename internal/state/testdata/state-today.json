@@ -1,0 +1,46 @@
+{
+  "active": {
+    "fable": {"account": "claude-0a-first@example.com.json", "since": "2026-10-02T09:00:00Z", "provisional": true},
+    "main": {"account": "claude-0b-second@example.com.json", "since": "2026-10-03T08:15:30.123456Z"}
+  },
+  "accounts": {
+    "claude-0a-first@example.com.json": {
+      "headers": {
+        "main": {"util": 41.5, "resets_at": "2026-10-09T01:00:00Z", "observed_at": "2026-10-03T11:58:00.5Z", "source": "header"},
+        "session": {"util": 0, "resets_at": null, "observed_at": "2026-10-03T11:58:00.5Z", "source": "estimate"}
+      },
+      "probe": {
+        "fable": {"util": 12, "resets_at": "2026-10-09T00:59:59.772845Z", "observed_at": "2026-10-03T11:00:00Z", "source": "probe"}
+      },
+      "last_probe": "2026-10-03T11:00:00Z",
+      "retry_after": "2026-10-03T11:30:00Z",
+      "last_anchor": "2026-10-03T07:00:00Z",
+      "anchor_retry_after": "2026-10-03T07:10:00Z",
+      "anchor_main_model": true,
+      "anchor_reading": {"util": 0, "resets_at": "2026-10-03T12:00:00Z", "observed_at": "2026-10-03T07:00:00Z", "source": "anchor"},
+      "plan": {"name": "max_20x", "weight": 10},
+      "plan_checked_at": "2026-10-03T06:00:00Z",
+      "resets": [
+        {"resets_at": "2026-09-25T01:00:00Z", "util": 92, "observed_at": "2026-09-25T00:55:00Z", "weight": 10, "wasted": 80},
+        {"resets_at": "2026-10-02T01:00:00Z", "util": 0, "observed_at": "0001-01-01T00:00:00Z", "weight": 10, "wasted": 1000, "estimated": true}
+      ],
+      "login_alerted": true,
+      "reset_right": "2026-10-20T07:59:00Z",
+      "right_alert": 1
+    },
+    "claude-0b-second@example.com.json": {"no_five_hour": true, "no_fable": true}
+  },
+  "changes": [
+    {"at": "2026-10-03T08:15:30Z", "bucket": "main", "from": "claude-0a-first@example.com.json", "to": "claude-0b-second@example.com.json", "reason": "earliest reset"}
+  ],
+  "affinity": {
+    "homes": {
+      "-work-alpha": {"account": "claude-0a-first@example.com.json", "since": "2026-10-01T10:00:00Z", "last": "2026-10-03T11:00:00Z", "fill": {"resets_at": "2026-10-09T01:00:00Z", "room": 43.5, "right": true}, "now": true},
+      "-work-beta": {"account": "claude-0b-second@example.com.json", "since": "2026-10-02T10:00:00Z", "last": "2026-10-02T10:00:00Z"}
+    },
+    "folder_pins": {"-work-gamma": "claude-0a-first@example.com.json"},
+    "session_pins": {"11111111-2222-3333-4444-555555555555": "claude-0b-second@example.com.json"},
+    "links": [{"folder": "-work-alpha-work-one", "project": "-work-alpha"}],
+    "hold_pins": "20m"
+  }
+}

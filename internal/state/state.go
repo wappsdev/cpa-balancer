@@ -4,12 +4,16 @@ package state
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"syscall"
 	"time"
 
+	"github.com/wappsdev/cpa-balancer/internal/atomicfile"
 	"github.com/wappsdev/cpa-balancer/internal/policy"
 	"github.com/wappsdev/cpa-balancer/internal/probe"
 	"github.com/wappsdev/cpa-balancer/internal/quota"
@@ -57,13 +61,43 @@ func New() *State {
 	return &State{Active: map[quota.Bucket]policy.Active{}, Accounts: map[string]*Account{}}
 }
 
+// maxFile is the largest state file read. A full one (homes, pins, links) stays under 1 MB.
+const maxFile = 16 << 20
+
+// Load reads the state file; with none there is an empty state. A file that cannot be used is
+// renamed aside before the error is returned: the caller starts empty, and its next save must not
+// write over the pins, the hold and the reset rights the file still holds.
 func Load(path string) (*State, error) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
+	s, err := read(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return New(), nil
+	case err != nil:
+		return nil, setAside(path, err)
 	}
+	return s, nil
+}
+
+var errNotAFile = errors.New("the state path is not a file")
+
+func read(path string) (*State, error) {
+	// without blocking: the open of a FIFO waits for a writer
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !info.Mode().IsRegular() {
+		return nil, errNotAFile
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxFile {
+		return nil, fmt.Errorf("the state file is larger than %d bytes", maxFile)
 	}
 	s := New()
 	if err := json.Unmarshal(raw, s); err != nil {
@@ -81,19 +115,36 @@ func Load(path string) (*State, error) {
 	return s, nil
 }
 
-func (s *State) Save(path string) error {
-	raw, err := json.MarshalIndent(s, "", "  ")
-	if err != nil {
-		return err
+// setAside renames a state file that could not be used and says so in the error. Only a file is
+// moved: a directory at the path may hold the history.
+func setAside(path string, cause error) error {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return cause
 	}
+	aside := path + ".bad-" + time.Now().UTC().Format("20060102T150405.000000000")
+	if err := os.Rename(path, aside); err != nil {
+		return fmt.Errorf("%w; it could not be renamed aside: %v", cause, err)
+	}
+	return fmt.Errorf("%w; kept as %s", cause, filepath.Base(aside))
+}
+
+// Encode is the content of the state's file.
+func (s *State) Encode() ([]byte, error) { return json.MarshalIndent(s, "", "  ") }
+
+// Write puts an encoded state in its file, whole or not at all.
+func Write(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	return atomicfile.Replace(path, data)
+}
+
+func (s *State) Save(path string) error {
+	raw, err := s.Encode()
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	return Write(path, raw)
 }
 
 func (s *State) Account(name string) *Account {
