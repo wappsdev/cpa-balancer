@@ -21,6 +21,7 @@ type sim struct {
 	idle     time.Duration
 	moves    map[string]int
 	lost     float64 // Pro points lost at resets
+	uneven   bool    // work comes in bursts: 30 minutes at 1.6 times the pace, 30 at 0.4 times
 }
 
 const step = 5 * time.Minute
@@ -96,6 +97,9 @@ func (s *sim) run(hours int) {
 				}
 			}
 			points := s.pace[k] / 12
+			if s.uneven {
+				points *= map[bool]float64{true: 1.6, false: 0.4}[at.Sub(now)/(30*time.Minute)%2 == 0]
+			}
 			s.used[k] = append(s.used[k][1:], points)
 			took := min(a.Room, points/a.Size)
 			a.Room -= took
@@ -139,6 +143,44 @@ func TestOneProjectFasterThanTheLimitStillSpendsTheAccount(t *testing.T) {
 		s.run(20)
 		if room := s.account("x").Room; room > 25 {
 			t.Errorf("at %v points an hour x loses %.0f points of its week", pace, room)
+		}
+	}
+}
+
+// An account that can wait does not hold its project back from one that cannot.
+func TestTheAccountLostFirstIsNotKeptWaiting(t *testing.T) {
+	for _, c := range []struct{ wUsed, wDue, xDue, pace, most float64 }{
+		{69, 47, 20, 30, 330}, {50, 47, 20, 40, 130}, {0, 47, 40, 30, 510}, {80, 40, 18, 40, 210},
+	} {
+		s := newSim(28, ultra("w", c.wUsed, c.wDue, 0), ultra("x", 12, c.xDue, 5.6), ultra("g", 0, 160, 0))
+		s.project("big", "w", c.pace, c.pace)
+		s.run(48)
+		if s.lost > c.most {
+			t.Errorf("w at %v%% for %v h, x for %v h, %v points an hour: %.0f Pro points lost, want at most %v", c.wUsed, c.wDue, c.xDue, c.pace, s.lost, c.most)
+		}
+	}
+}
+
+// A reset right entered now makes its account the one lost first: the work on a 5-hour account that
+// can wait goes there.
+func TestANewResetRightTakesTheWorkFromAnAccountThatCanWait(t *testing.T) {
+	s := newSim(28, ultra("w", 99, 100, 0), ultra("x", 1, 60, 5.6), ultra("g", 0, 20, 0))
+	s.project("big", "x", 40, 40)
+	s.project("small", "x", 12, 12)
+	s.run(20)
+	if g := s.account("g").Room; g > 25 {
+		t.Errorf("g is lost now with %.0f points of its week left", g)
+	}
+}
+
+func TestAProjectNearTheEdgeOfASmallPlanDoesNotGoBackAndForth(t *testing.T) {
+	for _, pace := range []float64{10, 11, 11.5, 12} {
+		s := newSim(28, ultra("w", 20, 150, 0), Account{Key: "p", Due: now.Add(18 * time.Hour), Room: 99, Size: 1, PerHour: 5.6})
+		s.project("big", "w", pace, pace)
+		s.uneven = true
+		s.run(12)
+		if s.moves["big"] > 2 {
+			t.Errorf("at %v points an hour the project moved %d times in 12 hours", pace, s.moves["big"])
 		}
 	}
 }

@@ -97,6 +97,7 @@ func TestAHomeAssignedJustBeforeAConfigChangeIsNotLost(t *testing.T) {
 	affinitySetup(t, "")
 	usageVia(t, "a.json", 80)
 	usageVia(t, "b.json", 10)
+	ticks.Wait()                                                               // the first tick plans; the pick below must come after it
 	pickViaWire(t, http.Header{"X-Claude-Code-Session-Id": {affinitySession}}) // places the project; not yet on disk
 	before := engineNow()
 	dir := filepath.Dir(before.Config().StatePath)

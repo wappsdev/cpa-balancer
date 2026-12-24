@@ -242,8 +242,9 @@ type PlanAccount struct {
 
 // Rebalance plans, and with apply carries out, a fresh placement of every project that has no
 // folder pin. Under fill that is the plan the balancer makes by itself every few minutes (see
-// assign.go), made now. Else it is by the balancing rule. It starts from nothing, so the plan does not depend on where the projects are now
-// (running it twice changes nothing the second time), and a project whose account ties keeps it.
+// assign.go), made now. Else it is by the balancing rule: that starts from nothing, so it does not
+// depend on where the projects are now (running it twice changes nothing the second time), and a
+// project whose account ties keeps it.
 // Accounts that are not full are candidates: a 5-hour cap or a cooldown is a detour, never a
 // reason to empty an account. A project with no candidate stays.
 func (e *Engine) Rebalance(apply bool) RebalanceResult {
@@ -253,7 +254,17 @@ func (e *Engine) Rebalance(apply bool) RebalanceResult {
 	if e.cfg.Fill.Enabled {
 		paces = e.readPaces(now)
 	}
+	res, moved := e.rebalance(apply, loads, ok, paces, now)
+	if moved > 0 {
+		e.save()
+	}
+	return res
+}
+
+// rebalance is the part of Rebalance that holds the lock; a panic in it must not leave it held.
+func (e *Engine) rebalance(apply bool, loads map[string]int64, ok bool, paces map[string]float64, now time.Time) (res RebalanceResult, moved int) {
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	if ok {
 		e.loads, e.loadsAt = loads, now
 	}
@@ -261,8 +272,7 @@ func (e *Engine) Rebalance(apply bool) RebalanceResult {
 	if e.cfg.Fill.Enabled {
 		places = e.assign(paces, now)
 	}
-	res := e.plan(places, now)
-	moved := 0
+	res = e.plan(places, now)
 	if apply {
 		res.Applied = true
 		moved = e.carryOut(places, now)
@@ -277,11 +287,7 @@ func (e *Engine) Rebalance(apply bool) RebalanceResult {
 			e.host.Log("info", fmt.Sprintf("cpa-balancer: rebalanced: %d of %d projects moved", moved, len(res.Plan)))
 		}
 	}
-	e.mu.Unlock()
-	if moved > 0 {
-		e.save()
-	}
-	return res
+	return res, moved
 }
 
 // plan is the rebalance: by the balancing rule, or, under fill, as places says. Callers hold e.mu.

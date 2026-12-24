@@ -507,8 +507,8 @@ buckets, in `apply` mode and not paused; `shadow` and paused hand every pick to 
   - An account with a **5-hour limit** can only be spent slowly, so it runs beside the others when its
     time gets short: when all but 24 hours of the time it has left are needed to spend its room. It
     then gets projects for the pace it needs, not for more than its limit lets through (one project
-    alone may be up to twice as fast: at the limit it works elsewhere for the rest of the window).
-    It keeps them until it has 48 hours to spare, so that they do not go back and forth. What one
+    alone may be up to 1.6 times as fast: at the limit it works elsewhere for the rest of the window).
+    It keeps them until it has 30 hours to spare, so that they do not go back and forth. What one
     full 5-hour window holds of the week is measured from the last 14 days of history (28% on an
     Ultra account in December 2026); until then it is taken as 20%.
   - A project's pace is what it used in the last 5 hours, priced by the accounts' own meters, in Pro
