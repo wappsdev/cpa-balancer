@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -16,12 +17,25 @@ type fakeAPI struct {
 	pins      []string // kind/key/account of each pin call
 	rebalance []bool   // the apply flag of each rebalance call
 	holds     []string // the value of each hold call
+	rights    []string // account and end of each reset right call
 }
 
 func (f *fakeAPI) Hold(value string) error {
 	f.holds = append(f.holds, value)
 	if value == "soon" {
 		return errors.New("a hold must be a duration such as 20m, or 0 to turn it off")
+	}
+	return nil
+}
+
+func (f *fakeAPI) Right(account string, until *time.Time) error {
+	end := "none"
+	if until != nil {
+		end = until.UTC().Format(time.RFC3339)
+	}
+	f.rights = append(f.rights, account+" "+end)
+	if account == "claude-bad.json" {
+		return errors.New("the account is not one of the configured accounts")
 	}
 	return nil
 }
@@ -129,7 +143,7 @@ func TestRoutes(t *testing.T) {
 
 func TestRegistrationListsEveryRouteAndResource(t *testing.T) {
 	reg := Registration()
-	if len(reg["routes"].([]map[string]any)) != 10 || len(reg["resources"].([]map[string]any)) != len(resources) {
+	if len(reg["routes"].([]map[string]any)) != 11 || len(reg["resources"].([]map[string]any)) != len(resources) {
 		t.Fatalf("%+v", reg)
 	}
 	hold := false

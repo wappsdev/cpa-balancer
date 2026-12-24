@@ -33,6 +33,7 @@ func TestEveryChangeTheStatusMustShowDropsTheCachedView(t *testing.T) {
 		"pin":       func() { _ = pluginAPI{}.Pin("session", affinitySession, "b.json") },
 		"clear pin": func() { _ = pluginAPI{}.Pin("session", affinitySession, "") },
 		"hold":      func() { _ = pluginAPI{}.Hold("20m") },
+		"right":     func() { _ = pluginAPI{}.Right("", nil) },
 		"run":       func() { pluginAPI{}.Run() },
 		"recheck":   func() { pluginAPI{}.Recheck("") },
 		"rebalance": func() { _, _ = pluginAPI{}.Rebalance(true) },

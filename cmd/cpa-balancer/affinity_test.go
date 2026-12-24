@@ -35,7 +35,7 @@ func affinitySetup(t *testing.T, extra string) (dir string) {
 	t.Cleanup(func() { recorder = previous })
 	configureYAML(t, fmt.Sprintf("state_path: %s/state.json\naccounts: [{auth_file: a.json}, {auth_file: b.json}]\nbuckets: {main: [m]}\naffinity: {projects_dir: %s}\n%s",
 		dir, projects, extra))
-	t.Cleanup(shutdown)
+	t.Cleanup(func() { shutdown(); ticks.Wait() })
 	return dir
 }
 

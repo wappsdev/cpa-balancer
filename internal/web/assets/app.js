@@ -125,7 +125,10 @@ function renderStatus(v) {
     : choice("Main bucket", v.decision.main, v.decision.main_order) + choice("Fable bucket", v.decision.fable, v.decision.fable_order);
 
   $("fable-warnings").innerHTML = fableWarningsHtml(v.fable_warnings);
-  $("accounts").innerHTML = (v.accounts || []).map(a => accountCard(a, v)).join("");
+  // left alone while the owner is entering a reset right: a refresh must not empty the field
+  if (!document.activeElement?.closest("[data-right-until]") && ![...document.querySelectorAll("[data-right-until]")].some(i => i.value)) {
+    $("accounts").innerHTML = (v.accounts || []).map(a => accountCard(a, v)).join("");
+  }
   $("live-projects").innerHTML = liveProjectsHtml(v.live_projects, short, v.affinity);
   $("waste").innerHTML = wasteHtml(v.accounts, short);
   $("extra-models-head").hidden = $("extra-models").hidden = !v.extra_models?.length;
@@ -140,6 +143,17 @@ function renderStatus(v) {
 }
 
 const BUCKETS = [["main", "Main"], ["fable", "Fable"], ["session", "5-hour"]];
+
+// An account's unused reset right: when it ends, or a field to enter one. Until it ends the use of
+// the account comes back with the reset, so the balancer spends that account first.
+function rightHtml(a) {
+  const file = esc(a.auth_file);
+  return a.reset_right
+    ? `<span class="chip accent" title="${esc(time(a.reset_right))}">reset right ends ${esc(rel(a.reset_right))}</span>
+       <button type="button" class="button" data-right-remove="${file}">Remove</button>`
+    : `<label>Reset right until <input type="datetime-local" class="right-until" data-right-until="${file}"></label>
+       <button type="button" class="button" data-right-save="${file}">Save</button>`;
+}
 
 function accountCard(a, v) {
   const activeIn = [["main", "main"], ["fable", "Fable"]].filter(([b]) => !v.paused && v.decision[b].account === a.auth_file).map(([b, l]) => l + (v.decision[b].credits ? " (credits)" : ""));
@@ -176,6 +190,7 @@ function accountCard(a, v) {
     </div>
     ${rows}
     ${accountProjectsHtml(a, v.affinity)}
+    <div class="account-right">${rightHtml(a)}</div>
     <div class="account-foot">
       <span>${a.last_anchor ? `Last anchor ${when(a.last_anchor)} · <code>${esc(a.anchor_model)}</code>` : "No anchor yet"}</span>
       <span>${sources ? `source: ${esc(sources)}` : ""}</span>
@@ -676,10 +691,11 @@ function pinSelectHtml(kind, key, pin, accounts, name) {
     <option value=""${pin ? "" : " selected"}>no pin</option>${options}</select>${locked ? ' <span class="faint">config</span>' : ""}`;
 }
 
-// Why fill chose an account, as it was when it placed the project (at): its reset and its room.
+// Why fill chose an account, as it was when it placed the project (at): when its week is lost (its
+// reset, or the end of its reset right) and its room.
 function fillText(fill, at) {
   const hours = Math.max(0, Math.round((Date.parse(fill.resets_at) - Date.parse(at)) / 3600000));
-  return `fill: resets in ${hours}h with ${Math.round(fill.room)}% room`;
+  return `fill: ${fill.right ? "reset right ends" : "resets"} in ${hours}h with ${Math.round(fill.room)}% room`;
 }
 
 // Where a session's last request went and why.
@@ -1099,7 +1115,26 @@ $("recheck-all").addEventListener("click", e => runRecheck(e.currentTarget, ""))
 $("accounts").addEventListener("click", e => {
   const button = e.target.closest("[data-recheck]");
   if (button) runRecheck(button, button.dataset.recheck);
+  const save = e.target.closest("[data-right-save]"), remove = e.target.closest("[data-right-remove]");
+  if (save) {
+    const field = save.closest(".account-right").querySelector("[data-right-until]");
+    const at = new Date(field.value); // the field is in this browser's time zone
+    if (isNaN(at)) return field.focus();
+    setRight(save, save.dataset.rightSave, at.toISOString(), field);
+  }
+  if (remove) setRight(remove, remove.dataset.rightRemove, "");
 });
+
+async function setRight(button, account, until, field) {
+  button.disabled = true;
+  try {
+    const status = await api("POST", ROUTES + "/right", { account, until });
+    if (field) field.value = ""; // so the redraw that follows is not held back by it
+    renderStatus(status);
+    showError(null);
+  } catch (err) { showError(err); }
+  button.disabled = false;
+}
 
 // ---------- tabs ----------
 

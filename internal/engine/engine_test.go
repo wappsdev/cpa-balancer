@@ -710,3 +710,18 @@ func TestStatusSaysWhenAHeldAccountReopens(t *testing.T) {
 		t.Fatal("W takes work now: it has nothing to reopen")
 	}
 }
+
+func TestARetiredEngineSavesNothingMore(t *testing.T) {
+	cfg := testConfig(t)
+	old := New(cfg, newHost(), (&clock{t0}).now, nil)
+	old.OnUsage(usage(W, Opus, headers(10, 140, 0, 4, t0)))
+	old.Retire()
+	next := New(cfg, newHost(), (&clock{t0}).now, nil)
+	next.OnUsage(usage(W, Opus, headers(20, 140, 0, 4, t0)))
+	next.Shutdown()
+	old.OnUsage(usage(W, Opus, headers(11, 140, 0, 4, t0))) // a request or a tick that was still running
+	old.Shutdown()
+	if got := New(cfg, newHost(), (&clock{t0}).now, nil).st.Account(W).Headers[quota.Main].Util; got != 20 {
+		t.Fatalf("the old engine wrote over the new one's state: %v", got)
+	}
+}

@@ -20,7 +20,7 @@ func TestRejectedConfigKeepsTheEngineAndReportsTheError(t *testing.T) {
 	dir := t.TempDir()
 	valid := fmt.Sprintf("state_path: %s/state.json\naccounts: [{auth_file: a.json}]\nbuckets: {main: [m]}\n", dir)
 	configureYAML(t, valid)
-	t.Cleanup(shutdown)
+	t.Cleanup(func() { shutdown(); ticks.Wait() })
 	first := engineNow()
 	if first == nil || recorder == nil {
 		t.Fatal("a valid config must build an engine and the recorder")

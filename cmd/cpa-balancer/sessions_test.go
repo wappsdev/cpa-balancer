@@ -28,7 +28,7 @@ func TestStatusCarriesTheSessionsOfTheLastFiveHoursAndWeek(t *testing.T) {
 	recorder = history.NewRecorder(filepath.Join(dir, "history"))
 	t.Cleanup(func() { recorder = previous })
 	configureYAML(t, fmt.Sprintf("state_path: %s/state.json\naccounts: [{auth_file: a.json}]\nbuckets: {main: [m]}\n", dir))
-	t.Cleanup(shutdown)
+	t.Cleanup(func() { shutdown(); ticks.Wait() })
 	recorder.AddTraffic(time.Now(), history.Source{Account: "a.json", Model: "m", Session: "sess-1"}, history.Traffic{Requests: 2, InputTokens: 10})
 
 	v, ok := pluginAPI{}.Status().(engine.View)

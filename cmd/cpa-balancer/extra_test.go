@@ -42,7 +42,7 @@ func TestRegistrationDeclaresTheModelRegistrar(t *testing.T) {
 	got := envelope[struct {
 		Capabilities map[string]bool `json:"capabilities"`
 	}](t, configure(req))
-	t.Cleanup(shutdown)
+	t.Cleanup(func() { shutdown(); ticks.Wait() })
 	if !got.Capabilities["model_registrar"] || !got.Capabilities["scheduler"] {
 		t.Fatalf("capabilities = %v", got.Capabilities)
 	}
@@ -50,7 +50,7 @@ func TestRegistrationDeclaresTheModelRegistrar(t *testing.T) {
 
 func TestTheRegistrarListsTheExtraModelsForClaude(t *testing.T) {
 	configureYAML(t, extraConfig(t, extraYAML))
-	t.Cleanup(shutdown)
+	t.Cleanup(func() { shutdown(); ticks.Wait() })
 	got := envelope[pluginapi.ModelRegistrationResponse](t, dispatch(pluginabi.MethodModelRegister, []byte(`{}`)))
 	if got.Provider != "claude" || len(got.Models) != 1 {
 		t.Fatalf("registration = %+v", got)
@@ -67,7 +67,7 @@ func TestTheRegistrarListsTheExtraModelsForClaude(t *testing.T) {
 
 func TestTheRegistrarListsNothingWithoutExtraModels(t *testing.T) {
 	configureYAML(t, extraConfig(t, ""))
-	t.Cleanup(shutdown)
+	t.Cleanup(func() { shutdown(); ticks.Wait() })
 	got := envelope[pluginapi.ModelRegistrationResponse](t, dispatch(pluginabi.MethodModelRegister, []byte(`{}`)))
 	if len(got.Models) != 0 {
 		t.Fatalf("registration = %+v", got)
@@ -76,7 +76,7 @@ func TestTheRegistrarListsNothingWithoutExtraModels(t *testing.T) {
 
 func TestAModelWithoutThinkingLevelsHasNoThinking(t *testing.T) {
 	configureYAML(t, extraConfig(t, "extra_models: [{id: claude-mythos-9-2, accounts: [b.json], context_length: 200000, max_completion_tokens: 8192}]\n"))
-	t.Cleanup(shutdown)
+	t.Cleanup(func() { shutdown(); ticks.Wait() })
 	got := envelope[pluginapi.ModelRegistrationResponse](t, dispatch(pluginabi.MethodModelRegister, []byte(`{}`)))
 	if len(got.Models) != 1 || got.Models[0].Thinking != nil || got.Models[0].DisplayName != "claude-mythos-9-2" {
 		t.Fatalf("registration = %+v", got)
@@ -85,7 +85,7 @@ func TestAModelWithoutThinkingLevelsHasNoThinking(t *testing.T) {
 
 func TestAFailedPickRefusesAnExtraModelAndDelegatesTheRest(t *testing.T) {
 	configureYAML(t, extraConfig(t, extraYAML))
-	t.Cleanup(shutdown)
+	t.Cleanup(func() { shutdown(); ticks.Wait() })
 	pickReq := func(model string) []byte {
 		raw, _ := json.Marshal(pluginapi.SchedulerPickRequest{Providers: []string{"claude"}, Model: model,
 			Candidates: []pluginapi.SchedulerAuthCandidate{{ID: "a.json", Provider: "claude"}, {ID: "b.json", Provider: "claude"}}})
@@ -113,7 +113,7 @@ func TestAFailedPickRefusesAnExtraModelAndDelegatesTheRest(t *testing.T) {
 
 func TestAFailedPickRefusesARequestWithTheAdvisor(t *testing.T) {
 	configureYAML(t, extraConfig(t, extraYAML+"advisor_pin: {model: claude-mythos-9-1}\n"))
-	t.Cleanup(shutdown)
+	t.Cleanup(func() { shutdown(); ticks.Wait() })
 	enginePick = func(*engine.Engine, pluginapi.SchedulerPickRequest) pluginapi.SchedulerPickResponse {
 		panic("pick failed")
 	}
@@ -129,7 +129,7 @@ func TestAFailedPickRefusesARequestWithTheAdvisor(t *testing.T) {
 
 func TestAPickThatDoesNotPanicIsTheEnginesPick(t *testing.T) {
 	configureYAML(t, extraConfig(t, extraYAML))
-	t.Cleanup(shutdown)
+	t.Cleanup(func() { shutdown(); ticks.Wait() })
 	raw, _ := json.Marshal(pluginapi.SchedulerPickRequest{Providers: []string{"claude"}, Model: "claude-mythos-9-1",
 		Candidates: []pluginapi.SchedulerAuthCandidate{{ID: "a.json", Provider: "claude"}, {ID: "b.json", Provider: "claude"}}})
 	if got := envelope[pluginapi.SchedulerPickResponse](t, dispatch(pluginabi.MethodSchedulerPick, raw)); got.AuthID != "b.json" {

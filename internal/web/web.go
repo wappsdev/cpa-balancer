@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
 )
@@ -33,6 +34,8 @@ type API interface {
 	// Hold sets affinity.hold_pins from the page: a duration such as "20m", "0" for off, "" to use
 	// the config's value again.
 	Hold(value string) error
+	// Right sets when an account's unused reset right ends; nil removes it.
+	Right(account string, until *time.Time) error
 	// Rebalance plans a fresh placement of every project without a folder pin, and carries it out
 	// when apply is set. The plan names folders, so it is an answer, never a URL.
 	Rebalance(apply bool) (any, error)
@@ -66,6 +69,7 @@ var routes = []struct{ method, path string }{
 	{http.MethodPost, "/recheck"},
 	{http.MethodPost, "/pin"},
 	{http.MethodPost, "/hold"},
+	{http.MethodPost, "/right"},
 	{http.MethodPost, "/rebalance"},
 	{http.MethodGet, "/credentials"},
 }
@@ -127,6 +131,26 @@ func Handle(req pluginapi.ManagementRequest, api API) pluginapi.ManagementRespon
 			return text(http.StatusBadRequest, "a hold needs a JSON body such as {\"hold\": \"20m\"}; \"0\" turns it off and \"\" uses the config's value")
 		}
 		if err := api.Hold(*body.Hold); err != nil {
+			return text(http.StatusBadRequest, err.Error())
+		}
+		return jsonResponse(api.Status(), nil)
+	case "POST /right":
+		var body struct {
+			Account string
+			Until   *string
+		}
+		if len(req.Body) > maxPinBody || json.Unmarshal(req.Body, &body) != nil || body.Until == nil {
+			return text(http.StatusBadRequest, "a reset right needs a JSON body of account and until, the time it ends such as \"2026-12-25T07:59:00Z\"; \"\" removes it")
+		}
+		var until *time.Time
+		if *body.Until != "" {
+			at, err := time.Parse(time.RFC3339, *body.Until)
+			if err != nil {
+				return text(http.StatusBadRequest, "until is not a time such as \"2026-12-25T07:59:00Z\"")
+			}
+			until = &at
+		}
+		if err := api.Right(body.Account, until); err != nil {
 			return text(http.StatusBadRequest, err.Error())
 		}
 		return jsonResponse(api.Status(), nil)

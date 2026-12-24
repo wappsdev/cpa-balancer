@@ -107,3 +107,35 @@ func TestHoldRouteRefusesWhatItCannotReadOrTheAPIRefuses(t *testing.T) {
 		t.Fatal("hold is POST only")
 	}
 }
+
+func TestRightRouteTakesAnAccountAndTheEnd(t *testing.T) {
+	api := &fakeAPI{}
+	for _, body := range []string{`{"account":"claude-a.json","until":"2026-12-25T10:59:00+03:00"}`, `{"account":"claude-a.json","until":""}`} {
+		if res := post(api, "/right", body); res.StatusCode != 200 || string(res.Body) != `{"mode":"apply"}` {
+			t.Fatalf("%s: %d %s", body, res.StatusCode, res.Body)
+		}
+	}
+	if strings.Join(api.rights, ",") != "claude-a.json 2026-12-25T07:59:00Z,claude-a.json none" {
+		t.Fatalf("%q", api.rights)
+	}
+}
+
+func TestRightRouteRefusesWhatItCannotReadOrTheAPIRefuses(t *testing.T) {
+	api := &fakeAPI{}
+	for name, body := range map[string]string{
+		"not json":   `nope`,
+		"no end":     `{"account":"claude-a.json"}`,
+		"a number":   `{"account":"claude-a.json","until":5}`,
+		"not a time": `{"account":"claude-a.json","until":"tomorrow"}`,
+	} {
+		if res := post(api, "/right", body); res.StatusCode != 400 || len(res.Body) == 0 {
+			t.Errorf("%s: %d %q", name, res.StatusCode, res.Body)
+		}
+	}
+	if len(api.rights) != 0 {
+		t.Fatalf("none of them reached the API: %q", api.rights)
+	}
+	if res := post(api, "/right", `{"account":"claude-bad.json","until":""}`); res.StatusCode != 400 || !strings.Contains(string(res.Body), "configured") {
+		t.Fatalf("%d %s", res.StatusCode, res.Body)
+	}
+}

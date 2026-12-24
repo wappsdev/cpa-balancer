@@ -42,7 +42,7 @@ func TestThePluginDeclaresTheRequestInterceptor(t *testing.T) {
 	got := envelope[struct {
 		Capabilities map[string]bool `json:"capabilities"`
 	}](t, configure(req))
-	t.Cleanup(shutdown)
+	t.Cleanup(func() { shutdown(); ticks.Wait() })
 	if !got.Capabilities["request_interceptor"] {
 		t.Fatalf("capabilities = %v", got.Capabilities)
 	}
@@ -50,7 +50,7 @@ func TestThePluginDeclaresTheRequestInterceptor(t *testing.T) {
 
 func TestTheInterceptorMarksARequestWhoseBodyCarriesTheAdvisor(t *testing.T) {
 	configureYAML(t, extraConfig(t, extraYAML+"advisor_pin: {model: claude-mythos-9-1}\n"))
-	t.Cleanup(shutdown)
+	t.Cleanup(func() { shutdown(); ticks.Wait() })
 	got := interceptBeforeVia(t, advisorBody, map[string][]string{"Content-Type": {"application/json"}})
 	if !slices.Equal(got.Headers[config.AdvisorMarker], []string{config.MarkPinned}) || got.Terminate || len(got.Body) != 0 {
 		t.Fatalf("response = %+v, want the marker and nothing else", got)
@@ -74,7 +74,7 @@ func TestTheInterceptorMarksARequestWhoseBodyCarriesTheAdvisor(t *testing.T) {
 
 func TestTheInterceptorLeavesRequestsAloneWithoutAnAdvisorPin(t *testing.T) {
 	configureYAML(t, extraConfig(t, extraYAML))
-	t.Cleanup(shutdown)
+	t.Cleanup(func() { shutdown(); ticks.Wait() })
 	if got := interceptBeforeVia(t, advisorBody, nil); len(got.Headers) != 0 {
 		t.Fatalf("without advisor_pin nothing changes: %+v", got)
 	}
@@ -82,7 +82,7 @@ func TestTheInterceptorLeavesRequestsAloneWithoutAnAdvisorPin(t *testing.T) {
 
 func TestTheInterceptorChangesNothingAfterThePick(t *testing.T) {
 	configureYAML(t, extraConfig(t, extraYAML+"advisor_pin: {model: claude-mythos-9-1}\n"))
-	t.Cleanup(shutdown)
+	t.Cleanup(func() { shutdown(); ticks.Wait() })
 	raw, _ := json.Marshal(pluginapi.RequestInterceptRequest{Model: "claude-opus-5-5", Headers: map[string][]string{config.AdvisorMarker: {"1"}}, Body: []byte(advisorBody)})
 	got := envelope[pluginapi.RequestInterceptResponse](t, dispatch(pluginabi.MethodRequestInterceptAfter, raw))
 	if len(got.Headers) != 0 || len(got.ClearHeaders) != 0 || len(got.Body) != 0 || got.Terminate {

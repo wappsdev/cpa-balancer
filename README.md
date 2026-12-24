@@ -3,8 +3,9 @@
 A native plugin for [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) v8 that balances
 several Claude accounts by their quota.
 
-For every Claude request it picks the account whose weekly window resets soonest, so quota that
-is about to reset is used before quota that would carry over. Accounts can hold back a reserve,
+Every few minutes it plans which project works on which account, so that every account's week is
+spent before it resets: quota that is about to be lost is used before quota that would carry over
+(see "The plan"). Accounts can hold back a reserve,
 and the Fable bucket is decided separately from the main one. The plugin:
 
 - reads each account's usage from the rate-limit headers of every response (no extra requests);
@@ -498,18 +499,49 @@ buckets, in `apply` mode and not paused; `shadow` and paused hand every pick to 
   folder as the project, so a folder pin on it holds for its worktrees; a folder pin on a worktree's
   own folder holds for that worktree alone. Keys stay the folder names Claude Code made. A home stored
   under a worktree's folder before this existed is ignored.
-- **Fill** (`fill.enabled`, on by default). Every account's week should be spent before it resets.
+- **The plan** (part of fill). Every 5 minutes each project without a folder pin is placed again for
+  the work as it goes now, by fixed rules (`internal/plan`):
+  - The account whose unused room is **lost first** is spent first. Room is lost at the weekly reset,
+    or at the end of an unused reset right (below) when that comes sooner. A fresh week is started
+    only when nothing that is lost sooner has room.
+  - An account with a **5-hour limit** can only be spent slowly, so it runs beside the others when its
+    time gets short: when all but 24 hours of the time it has left are needed to spend its room. It
+    then gets projects for the pace it needs, never for more than its limit lets through. What one
+    full 5-hour window holds of the week is measured from the last 14 days of history (28% on an
+    Ultra account in December 2026); until then it is taken as 20%.
+  - A project's pace is what it used in the last 5 hours, priced by the accounts' own meters, in Pro
+    plans' points. A project with next to no use is idle and waits on the account lost first.
+  - Small changes of pace move nothing: a 5-hour account keeps its projects while they are between
+    0.7 times what it needs and 1.1 times what it lets through.
+  - A project that moves takes its running sessions along **at once** only when the account cannot
+    wait (the same 24 hours); this costs each one a prompt-cache rebuild. Otherwise a session moves
+    when it is idle (see below). Subagents move with their session.
+  - An account in a 5-hour cap or a cooldown keeps its projects, and their requests take a detour to
+    the account lost first.
+  - `Dengele` shows and makes the same plan at once. Nothing is planned in shadow mode, while
+    paused, or with fill off. No model is asked: the same readings always give the same plan.
+- **Reset right.** Now and then an account has the right to reset its week by hand, to be used before
+  some date. Enter that date on the account's card. Until then the use of the account comes back with
+  the reset, so the account counts as lost at that date and is spent before it. When it is time (within
+  3 points of the cap, or 2 hours before the right ends, and once more 30 minutes before) the alert
+  channel says so; with under 10% used it does not. The balancer never uses the right itself. It
+  removes the date when the right was used (the week's use falls by 20 points or more with no reset
+  due) or has ended. `/status` has it as `accounts[].reset_right`; scripts set it with `POST /right`
+  and `{"account": "<auth file>", "until": "2026-12-25T07:59:00Z"}`, `""` removes it.
+- **Fill** (`fill.enabled`, on by default). Every account's week should be spent before it is lost. The
+  plan above looks at all projects; between two plans, these rules place a session that starts.
   The order is: session pin, folder pin, fill, home. When a main session without a pin starts, its
   project keeps its home only while the home's account is usable and has not reset since the project
   was placed there. Otherwise fill places the project again: on the account CPA offers for the
-  request whose weekly reset comes first, among the usable ones (under their caps, their reserve
+  request whose room is lost first, among the usable ones (under their caps, their reserve
   allows it, not held back) with a real reading and at least `fill.min_room` of room under the cap.
   An account with no fresh reading is never usable, and an estimate the balancer makes after a
   reset (a fresh week at 0 %, until a real reading comes) does not count as a real reading.
   Accounts that reset within the same minute tie, and the balancing rule below decides between
   them; with no account above `fill.min_room` the balancing rule places the project. A running
   session is not moved by fill while its prompt cache lives, since that would cost the cache: it keeps
-  the account it started on until that account is full, or until it has been idle for longer than
+  the account it started on until that account is full, until the plan needs its project's account
+  used now, or until it has been idle for longer than
   `affinity.move_idle_after` (`60m` by default). The prompt cache expires after idle time (Claude
   Code asks for at most a 1-hour cache), so a session that sent no request for that long is placed
   again at its next request, as if it were new: session pin, folder pin, fill, home, with the same
@@ -555,10 +587,8 @@ buckets, in `apply` mode and not paused; `shadow` and paused hand every pick to 
   in a detour (5-hour cap, CPA cooldown, disabled) keeps its projects and is never filled, since
   every request of a project placed there would be a fallback. An account with no fresh weekly
   reading counts as having no room. With no account to go to, the projects stay. The log says how
-  many moved, never which. With fill on, the plan uses fill's order: a project moves only onto a
-  usable account whose reset comes first, with the same `fill.min_room` floor, so a plan never
-  undoes fill. Running sessions stay where they started until they are idle for longer than
-  `affinity.move_idle_after` (see Fill); the sessions that start after Apply use the new homes.
+  many moved, never which. With fill on, the button makes the balancer's own plan instead (see "The
+  plan" above), at once and not at its next 5 minutes; that one starts from where the projects are.
 - **Pins.** A folder pin and a session pin (a main session's id; its subagents follow it) hold until the
   pinned account is full or held back. Then the request falls back like any other (with fill on, to
   the first reset with room, in fill's order), and the page says so; the pin returns when the

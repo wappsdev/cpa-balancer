@@ -54,6 +54,7 @@ type Engine struct {
 	decision    policy.Decision
 	switchedTo  map[string]bool // accounts that became active since the last tick, to probe if stale
 	dirty       bool
+	retired     bool                   // another engine took over: nothing is saved any more
 	projects    *affinity.Projects     // finds a session's project folder by name
 	repos       *affinity.Repos        // finds the main repository of a folder: a worktree's sessions belong to it
 	picks       map[string]SessionPick // each recent session's last pick, in memory only; bounded
@@ -433,7 +434,7 @@ func (e *Engine) save() {
 		e.st.Affinity.Links = links
 		e.dirty = true
 	}
-	if !e.dirty {
+	if !e.dirty || e.retired {
 		return
 	}
 	if err := e.st.Save(e.cfg.StatePath); err != nil {
@@ -445,6 +446,15 @@ func (e *Engine) save() {
 
 // Shutdown persists state before the plugin is unloaded or replaced.
 func (e *Engine) Shutdown() { e.save() }
+
+// Retire is the last save of an engine that another one has replaced: a tick of it that is still
+// running must not write its older state over the new engine's.
+func (e *Engine) Retire() {
+	e.save()
+	e.mu.Lock()
+	e.retired = true
+	e.mu.Unlock()
+}
 
 // record stores the end-of-tick levels and writes closed history slots.
 func (e *Engine) record(now time.Time) {

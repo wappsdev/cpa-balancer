@@ -101,6 +101,7 @@ var (
 	transcript string // the transcript store's directory, next to the history
 	stop       chan struct{}
 	host       hostClient
+	ticks      sync.WaitGroup // the first tick of each engine, so that a test can wait for it
 )
 
 // alertNotifier reads the alert channels from CPA's environment once, at the first engine; nil when
@@ -352,9 +353,9 @@ func configure(req []byte) []byte {
 		}
 		mu.Unlock()
 		if previous != nil {
-			previous.Shutdown()
+			previous.Retire()
 		}
-		go safeTick()
+		ticks.Go(safeTick)
 	}
 	invalidateViews() // the engine or the config error the views were built from may be gone
 	return ok(map[string]any{
@@ -416,6 +417,16 @@ func (pluginAPI) Hold(value string) error {
 		return errors.New("not configured")
 	}
 	return e.SetHold(value)
+}
+
+// Right sets when an account's unused reset right ends; nil removes it.
+func (pluginAPI) Right(account string, until *time.Time) error {
+	defer invalidateViews()
+	e := engineNow()
+	if e == nil {
+		return errors.New("not configured")
+	}
+	return e.SetRight(account, until)
 }
 
 // Rebalance plans a fresh placement of the projects without a folder pin, and applies it when asked.
