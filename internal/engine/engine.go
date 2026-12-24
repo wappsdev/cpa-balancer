@@ -49,7 +49,6 @@ type Engine struct {
 	rec   *history.Recorder // shared across engines; nil disables history
 
 	tickMu      sync.Mutex // serializes Tick
-	saveMu      sync.Mutex // serializes the writes of the state file, so an older state cannot land last
 	mu          sync.RWMutex
 	st          *state.State
 	credentials map[string]credential // auth file -> host view
@@ -87,6 +86,10 @@ func (e *Engine) rlocked(f func()) {
 	defer e.mu.RUnlock()
 	f()
 }
+
+// saveMu serializes the writes of the state file, so that an older state cannot land last. It is
+// one for all engines: a replaced one and its successor write the same file.
+var saveMu sync.Mutex
 
 // writeState writes the state file; a test swaps it for one that waits.
 var writeState = state.Write
@@ -466,8 +469,8 @@ func (e *Engine) anchorIdle(now time.Time) {
 
 // Save persists state if anything changed.
 func (e *Engine) save() {
-	e.saveMu.Lock()
-	defer e.saveMu.Unlock()
+	saveMu.Lock()
+	defer saveMu.Unlock()
 	e.write()
 }
 
@@ -502,10 +505,11 @@ func (e *Engine) write() {
 func (e *Engine) Shutdown() { e.save() }
 
 // Retire is the last save of an engine that another one has replaced: a tick of it that is still
-// running must not write its older state over the new engine's.
+// running must not write its older state over the new engine's. One that handed its state over
+// (see Inherit) has nothing left to write.
 func (e *Engine) Retire() {
-	e.saveMu.Lock()
-	defer e.saveMu.Unlock()
+	saveMu.Lock()
+	defer saveMu.Unlock()
 	e.write()
 	e.locked(func() { e.retired = true })
 }

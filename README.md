@@ -607,7 +607,8 @@ buckets, in `apply` mode and not paused; `shadow` and paused hand every pick to 
   the first reset with room, in fill's order), and the page says so; the pin returns when the
   account has room. A session pin outranks a folder pin, and either outranks
   the home. A home no request has used for two weeks is dropped (in apply mode), so a project
-  root nobody uses does not stay as load. Pins come from the config (`affinity.folder_pins`, `affinity.session_pins`, read only on the
+  root nobody uses does not stay as load; a project that returns later is placed as a new one.
+  Pins come from the config (`affinity.folder_pins`, `affinity.session_pins`, read only on the
   page) and from the page (kept in the state file). Limits: 100 folder pins and 200 session pins in
   each place; the state keeps at most 200 project homes (the least recently used one is dropped).
 - **Fable.** A project moves only when its all-models week is full. A full Fable week alone sends that

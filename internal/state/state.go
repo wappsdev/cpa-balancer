@@ -131,6 +131,19 @@ func setAside(path string, cause error) error {
 // Encode is the content of the state's file.
 func (s *State) Encode() ([]byte, error) { return json.MarshalIndent(s, "", "  ") }
 
+// Clone is a copy of the state that shares nothing with it.
+func (s *State) Clone() (*State, error) {
+	raw, err := s.Encode()
+	if err != nil {
+		return nil, err
+	}
+	c := New()
+	if err := json.Unmarshal(raw, c); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
 // Write puts an encoded state in its file, whole or not at all.
 func Write(path string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

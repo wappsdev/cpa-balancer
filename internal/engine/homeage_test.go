@@ -6,8 +6,7 @@ import (
 )
 
 // A client names its project root, so it can fill the table with homes nobody uses; each counts as
-// load. A home unused for two weeks goes: its week has reset since, so a session that returns is
-// placed afresh either way.
+// load. A home unused for two weeks goes, and a project that returns later is placed as a new one.
 func TestUnusedHomesAgeOut(t *testing.T) {
 	day := 24 * time.Hour
 	for _, mode := range []string{"apply", "shadow"} {

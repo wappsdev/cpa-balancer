@@ -161,21 +161,34 @@ func (e *Engine) newSession(root, project string, offered map[string]bool, now t
 	return best, why
 }
 
-// Inherit takes over what the engine it replaces kept in memory about recent sessions: where each
-// went, where each started and which pinned account is held since when, so a config change does not
-// move a running session. An engine of another state file is another set of homes, so nothing is
-// taken from it.
+// Inherit takes over from the engine it replaces. From memory: where each recent session went and
+// started and which pinned account is held since when, so a config change does not move a running
+// session. From its state: the accounts, the homes and the worktree links as they are now, since
+// this engine read the file while the other one still answered, and that one may have placed a
+// project, read a quota or sent an alert since. The replaced engine writes nothing from then on. An
+// engine of another state file is another set of homes, so nothing is taken from it.
 func (e *Engine) Inherit(prev *Engine) {
 	if prev.cfg.StatePath != e.cfg.StatePath {
 		return
 	}
-	var picks map[string]SessionPick
-	var starts, pinStarts map[string]started
-	var held map[string]heldSpell
-	prev.rlocked(func() {
-		picks, starts, pinStarts, held = maps.Clone(prev.picks), maps.Clone(prev.starts), maps.Clone(prev.pinStarts), maps.Clone(prev.held)
+	prev.locked(func() { // until the handover is done, so nothing changes behind the copy
+		st, err := prev.st.Clone()
+		links, _ := prev.repos.Take()
+		picks, starts, pinStarts, held := maps.Clone(prev.picks), maps.Clone(prev.starts), maps.Clone(prev.pinStarts), maps.Clone(prev.held)
+		e.locked(func() {
+			e.picks, e.starts, e.pinStarts, e.held = picks, starts, pinStarts, held
+			if err != nil {
+				e.log("warn", "cpa-balancer: the running state was not taken over: "+err.Error())
+				return
+			}
+			// the decision stays the one made under this configuration; recompute brings it up to date
+			st.Active, st.Changes, st.Affinity.Links = e.st.Active, e.st.Changes, links
+			e.repos.Restore(links)
+			e.st, e.dirty = st, true
+			e.recompute(e.now())
+		})
+		prev.retired = err == nil
 	})
-	e.locked(func() { e.picks, e.starts, e.pinStarts, e.held = picks, starts, pinStarts, held })
 }
 
 // startOn notes the account a main session runs on under fill.

@@ -20,8 +20,9 @@ const (
 	PinSession = "session"
 )
 
-// HomeTTL is how long a home nobody used is kept. It is two weekly windows: the account's week has
-// reset since, so a session that returns is placed afresh either way.
+// HomeTTL is how long a home nobody used is kept: two weekly windows, well past the 7 days of use
+// that weigh a project and past any prompt cache. A project that returns later is placed as a new one,
+// which may be on another account.
 const HomeTTL = 14 * 24 * time.Hour
 
 // Home is the account a project stays on until that account is full.
