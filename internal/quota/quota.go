@@ -19,6 +19,22 @@ const (
 
 const week = 7 * 24 * time.Hour
 
+// The upstream's numbers are not trusted. A utilization is a percent of a limit: not finite, it
+// never reaches a cap and cannot be written as JSON; use past 100 comes with extra usage, but not
+// ten times over. A reset is at most a week ahead, or just passed.
+const (
+	maxUtil   = 1000.0
+	resetSpan = 8 * 24 * time.Hour
+)
+
+func saneUtil(percent float64) bool { return percent >= 0 && percent <= maxUtil } // NaN is neither
+
+// saneReset compares whole seconds: a time built from an absurd number would overflow.
+func saneReset(unix int64, now time.Time) bool {
+	span := int64(resetSpan / time.Second)
+	return unix >= now.Unix()-span && unix <= now.Unix()+span
+}
+
 // Reading is one quota observation. ResetsAt is nil only for Session: no 5-hour window is running.
 type Reading struct {
 	Util       float64    `json:"util"`
@@ -36,7 +52,7 @@ const headerPrefix = "Anthropic-Ratelimit-Unified-"
 func headerReading(h http.Header, window string, now time.Time) (Reading, bool) {
 	util, errUtil := strconv.ParseFloat(h.Get(headerPrefix+window+"-Utilization"), 64)
 	reset, errReset := strconv.ParseInt(h.Get(headerPrefix+window+"-Reset"), 10, 64)
-	if errUtil != nil || errReset != nil {
+	if errUtil != nil || errReset != nil || !saneUtil(util*100) || !saneReset(reset, now) {
 		return Reading{}, false
 	}
 	at := time.Unix(reset, 0).UTC()
@@ -99,13 +115,13 @@ func FromProbe(body []byte, now time.Time) (readings Readings, limits map[Bucket
 		if ok {
 			limits[b] = true
 		}
-		if !ok || l.Percent == nil {
+		if !ok || l.Percent == nil || !saneUtil(*l.Percent) {
 			continue
 		}
 		r := Reading{Util: *l.Percent, ObservedAt: now, Source: "probe"}
 		if l.ResetsAt != "" {
 			at, err := time.Parse(time.RFC3339Nano, l.ResetsAt)
-			if err != nil {
+			if err != nil || !saneReset(at.Unix(), now) {
 				continue
 			}
 			at = at.UTC()
@@ -141,12 +157,21 @@ func RollForward(in Readings, now time.Time) Readings {
 		case b == Session:
 			out[b] = Reading{ObservedAt: now, Source: "estimate"}
 		default:
-			at := *r.ResetsAt
-			for !at.After(now) {
-				at = at.Add(week)
-			}
+			at := nextWeekly(*r.ResetsAt, now)
 			out[b] = Reading{ResetsAt: &at, ObservedAt: now, Source: "estimate"}
 		}
 	}
 	return out
+}
+
+// nextWeekly is the first reset after now on the weekly schedule that the reset at, not after now,
+// is on. It is computed, not stepped to: at may be any time a state file holds.
+func nextWeekly(at, now time.Time) time.Time {
+	const seconds = int64(week / time.Second)
+	whole := (now.Unix() - at.Unix()) / seconds
+	next := time.Unix(at.Unix()+whole*seconds, int64(at.Nanosecond())).In(at.Location())
+	if !next.After(now) {
+		next = next.Add(week)
+	}
+	return next
 }

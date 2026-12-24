@@ -72,9 +72,7 @@ type Result struct {
 func Parse(resp pluginapi.HTTPResponse, now time.Time) Result {
 	if resp.StatusCode != http.StatusOK {
 		res := Result{Err: fmt.Errorf("HTTP %d", resp.StatusCode)}
-		if seconds, err := strconv.Atoi(resp.Headers.Get("Retry-After")); err == nil {
-			res.RetryAfter = now.Add(time.Duration(seconds) * time.Second)
-		}
+		res.RetryAfter = RetryAfter(resp.Headers, now)
 		return res
 	}
 	readings, limits, err := quota.FromProbe(resp.Body, now)
@@ -82,6 +80,20 @@ func Parse(resp pluginapi.HTTPResponse, now time.Time) Result {
 		return Result{Err: fmt.Errorf("decode usage: %w", err)}
 	}
 	return Result{Readings: readings, Limits: limits}
+}
+
+// MaxRetryAfter is the longest an upstream's Retry-After pauses a probe or an anchor: one value
+// must not stop them for years.
+const MaxRetryAfter = time.Hour
+
+// RetryAfter is when a response's Retry-After header allows another try, at most MaxRetryAfter from
+// now; zero without one.
+func RetryAfter(h http.Header, now time.Time) time.Time {
+	seconds, err := strconv.Atoi(h.Get("Retry-After"))
+	if err != nil || seconds <= 0 {
+		return time.Time{}
+	}
+	return now.Add(time.Duration(min(seconds, int(MaxRetryAfter/time.Second))) * time.Second)
 }
 
 // ProfileURL names the account's subscription; its rate-limit tier sets how much quota 1% is.

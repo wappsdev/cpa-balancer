@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -414,9 +413,7 @@ func (e *Engine) anchorIdle(now time.Time) {
 			case err != nil:
 				e.host.Log("warn", fmt.Sprintf("cpa-balancer: anchor %s failed: %v", name, err))
 			case resp.StatusCode != http.StatusOK:
-				if seconds, errAtoi := strconv.Atoi(resp.Headers.Get("Retry-After")); errAtoi == nil {
-					acc.AnchorRetryAfter = now.Add(time.Duration(seconds) * time.Second)
-				}
+				acc.AnchorRetryAfter = probe.RetryAfter(resp.Headers, now)
 				e.host.Log("warn", fmt.Sprintf("cpa-balancer: anchor %s failed: HTTP %d", name, resp.StatusCode))
 			default:
 				if r, ok := anchor.WindowReading(resp, now); ok {

@@ -105,7 +105,7 @@ func TestRollForward(t *testing.T) {
 func TestFromProbeWithoutAFiveHourLimit(t *testing.T) {
 	// some plans have no 5-hour limit: the usage endpoint sends no session entry at all
 	// nor a Fable entry on a plan without Fable's own weekly limit
-	out, limits, err := FromProbe([]byte(`{"limits":[{"kind":"weekly_all","percent":66,"resets_at":"2026-11-06T00:59:59Z"}]}`), now)
+	out, limits, err := FromProbe([]byte(`{"limits":[{"kind":"weekly_all","percent":66,"resets_at":"2026-10-09T00:59:59Z"}]}`), now)
 	if err != nil || limits[Session] || limits[Fable] || !limits[Main] {
 		t.Fatalf("limits %v, err %v", limits, err)
 	}
