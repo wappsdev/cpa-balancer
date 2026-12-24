@@ -10,7 +10,7 @@ export const fn = name => {
   return m[0]
 }
 export const cst = name => {
-  const m = src.match(new RegExp(`const ${name} = (?:\\{[\\s\\S]*?\\n\\};|[^\\n]+)\\n`))
+  const m = src.match(new RegExp(`const ${name} = (?:\\{[\\s\\S]*?\\n\\};|[^\\n]*=> \\{\\n[\\s\\S]*?\\n\\};|[^\\n]+)\\n`))
   if (!m) throw new Error('const not found: ' + name)
   return m[0]
 }

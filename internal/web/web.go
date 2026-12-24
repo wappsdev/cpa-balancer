@@ -54,6 +54,12 @@ var resources = map[string]string{
 	"/uplot.css": "assets/uPlot.min.css",
 }
 
+// pagePolicy lets the page run its own files and talk to its own origin, which holds the
+// Management Center's key, and nothing else: no inline or foreign script, no framing by another
+// site. Inline styles stay allowed: the page draws its bars with them.
+const pagePolicy = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; " +
+	"connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'"
+
 var contentTypes = map[string]string{
 	".html": "text/html; charset=utf-8",
 	".js":   "text/javascript; charset=utf-8",
@@ -99,8 +105,11 @@ func Handle(req pluginapi.ManagementRequest, api API) pluginapi.ManagementRespon
 			if err != nil {
 				return text(http.StatusInternalServerError, err.Error())
 			}
-			return pluginapi.ManagementResponse{StatusCode: http.StatusOK, Body: body, Headers: http.Header{
-				"Content-Type": {contentTypes[path.Ext(file)]}, "Cache-Control": {"no-store"}}}
+			headers := responseHeaders(contentTypes[path.Ext(file)])
+			if p == pagePath {
+				headers.Set("Content-Security-Policy", pagePolicy)
+			}
+			return pluginapi.ManagementResponse{StatusCode: http.StatusOK, Body: body, Headers: headers}
 		}
 	}
 	switch req.Method + " " + strings.TrimPrefix(req.Path, routeBase) {
@@ -174,13 +183,17 @@ func jsonResponse(v any, err error) pluginapi.ManagementResponse {
 	if err != nil {
 		return text(http.StatusInternalServerError, err.Error())
 	}
-	return pluginapi.ManagementResponse{StatusCode: http.StatusOK, Body: body,
-		Headers: http.Header{"Content-Type": {"application/json"}, "Cache-Control": {"no-store"}}}
+	return pluginapi.ManagementResponse{StatusCode: http.StatusOK, Body: body, Headers: responseHeaders("application/json")}
 }
 
 func text(code int, msg string) pluginapi.ManagementResponse {
-	return pluginapi.ManagementResponse{StatusCode: code, Body: []byte(msg),
-		Headers: http.Header{"Content-Type": {"text/plain; charset=utf-8"}}}
+	return pluginapi.ManagementResponse{StatusCode: code, Body: []byte(msg), Headers: responseHeaders("text/plain; charset=utf-8")}
+}
+
+// responseHeaders are an answer's: it is of the type said, never guessed from its bytes, and is not
+// kept.
+func responseHeaders(contentType string) http.Header {
+	return http.Header{"Content-Type": {contentType}, "Cache-Control": {"no-store"}, "X-Content-Type-Options": {"nosniff"}}
 }
 
 // Credential is a Claude credential CPA knows about, for the "add account" picker.

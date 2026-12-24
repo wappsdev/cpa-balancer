@@ -1369,9 +1369,15 @@ async function loadSettings() {
   } catch (e) { showError(e); }
 }
 
+// The steps of a limit as the form holds them: numbers, whatever the raw config holds. A step with
+// no hours ends at the reset, as the plugin reads it.
+function formSteps(steps) {
+  return (steps || []).map(s => ({ cap: Number(s.cap ?? 0), hours: Number(s.hours ?? 0) }));
+}
+
 function fillForm(c) {
-  accounts = (c.accounts || []).map(a => ({ auth_file: a.auth_file, reserve: a.reserve || "off", reserve_steps: (a.reserve_steps || []).map(s => ({ ...s })), session_steps: (a.session_steps || []).map(s => ({ ...s })), extra_usage: !!a.extra_usage, label: a.label || "" }));
-  defaultSteps = (c.thresholds?.reserve || []).map(s => ({ ...s })).sort((x, y) => y.hours - x.hours);
+  accounts = (c.accounts || []).map(a => ({ auth_file: a.auth_file, reserve: a.reserve || "off", reserve_steps: formSteps(a.reserve_steps), session_steps: formSteps(a.session_steps), extra_usage: !!a.extra_usage, label: a.label || "" }));
+  defaultSteps = formSteps(c.thresholds?.reserve).sort((x, y) => y.hours - x.hours);
   for (const el of document.querySelectorAll("[data-threshold]")) el.value = c.thresholds?.[el.dataset.threshold] ?? "";
   renderAccounts();
   renderDefaultSteps();
@@ -1427,7 +1433,7 @@ function renderRuler() {
   ];
   $("ruler").innerHTML = '<div class="track"></div>' + marks.map(([v, label, side, session]) => {
     if (!(v >= 0 && v <= 100)) return "";
-    return `<div class="tick${session ? " session" : ""}" style="left: ${v}%"></div><div class="tag ${side}${v > 90 ? " end" : v < 10 ? " start" : ""}" style="left: ${v}%">${label} ${v}%</div>`;
+    return `<div class="tick${session ? " session" : ""}" style="left: ${esc(v)}%"></div><div class="tag ${side}${v > 90 ? " end" : v < 10 ? " start" : ""}" style="left: ${esc(v)}%">${esc(label)} ${esc(v)}%</div>`;
   }).join("");
 }
 for (const el of document.querySelectorAll("[data-threshold]")) el.addEventListener("input", renderRuler);
@@ -1474,8 +1480,8 @@ function timelineHtml(steps, window, last) {
   const wide = p => p.to - p.from >= total / 14;
   const added = (p, k) => p.cap - (k ? parts[k - 1].cap : 0);
   return `<div class="timeline">
-    <div class="totals">${parts.map(p => wide(p) ? `<span style="left: ${((p.from + p.to) / 2 / total) * 100}%">${p.cap}%</span>` : "").join("")}</div>
-    <div class="bar">${parts.map((p, k) => `<div class="seg ${tone(p.cap)}" style="flex: ${p.to - p.from}" title="up to ${p.cap}% in all, ${added(p, k) >= 0 ? "+" : ""}${added(p, k)}% in this span">${wide(p) ? `${added(p, k) >= 0 ? "+" : ""}${added(p, k)}%` : ""}</div>`).join("")}</div>
+    <div class="totals">${parts.map(p => wide(p) ? `<span style="left: ${((p.from + p.to) / 2 / total) * 100}%">${esc(p.cap)}%</span>` : "").join("")}</div>
+    <div class="bar">${parts.map((p, k) => `<div class="seg ${tone(p.cap)}" style="flex: ${p.to - p.from}" title="up to ${esc(p.cap)}% in all, ${added(p, k) >= 0 ? "+" : ""}${added(p, k)}% in this span">${wide(p) ? `${added(p, k) >= 0 ? "+" : ""}${added(p, k)}%` : ""}</div>`).join("")}</div>
     <div class="axis"><span style="left: 0">start</span>${axisLabels(sorted, window, total)}<span class="end" style="left: 100%">reset</span></div>
     ${falls ? `<p class="step-warning">A later step allows less than an earlier one. Use only grows, so the account would stop there: raise the later cap.</p>` : ""}
   </div>`;
@@ -1488,7 +1494,7 @@ function axisLabels(sorted, window, total) {
   for (const s of sorted.filter(s => s.hours > 0)) {
     const at = ((total - s.hours) / total) * 100;
     if (at - last < 7 || 100 - at < 7) continue;
-    out.push(`<span style="left: ${at}%">${timeText(window, s.hours)}</span>`);
+    out.push(`<span style="left: ${at}%">${esc(timeText(window, s.hours))}</span>`);
     last = at;
   }
   return out.join("");
@@ -1497,14 +1503,14 @@ function axisLabels(sorted, window, total) {
 // One step list: "Until [n] [unit] before the reset → use up to [x]%". `scope` names the list.
 function stepsHtml(steps, scope, window, last, lastName) {
   const max = window === "week" ? finalCap() : 100;
-  const tail = `<div class="step tail"${steps.some(s => s.hours === 0) ? " hidden" : ""}>Then to the reset <span class="arrow">→</span> use up to <strong>${last}%</strong> (${lastName})</div>`;
+  const tail = `<div class="step tail"${steps.some(s => s.hours === 0) ? " hidden" : ""}>Then to the reset <span class="arrow">→</span> use up to <strong>${esc(last)}%</strong> (${lastName})</div>`;
   return steps.map((s, k) => {
     const unit = unitOf(window, s.hours), factor = WINDOWS[window].units.find(([u]) => u === unit)[1];
     return `<div class="step" data-scope="${scope}" data-window="${window}" data-step="${k}">
       Until <input class="text small-number" type="number" min="0" step="any" data-field="time" max="${timeMax(window, unit)}" value="${Math.round((s.hours / factor) * 100) / 100}" aria-label="Time before the reset">
       <select class="select small" data-field="unit" aria-label="Unit">${WINDOWS[window].units.map(([u, , l]) => `<option value="${u}"${u === unit ? " selected" : ""}>${l}</option>`).join("")}</select>
       before the reset <span class="arrow">→</span> use up to
-      <span class="input-unit small"><input type="number" min="1" max="${max}" step="1" data-field="cap" value="${s.cap}" aria-label="Cap"><em>%</em></span>
+      <span class="input-unit small"><input type="number" min="1" max="${esc(max)}" step="1" data-field="cap" value="${esc(s.cap)}" aria-label="Cap"><em>%</em></span>
       ${steps.length > 1 ? `<button type="button" class="icon-button" data-step-remove aria-label="Remove this step"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>` : ""}
     </div>`;
   }).join("") + tail + `<button type="button" class="link-button" data-step-add="${scope}" data-window="${window}">+ Add step</button>`;

@@ -25,7 +25,7 @@ await page.addInitScript((k) => {
     localStorage.setItem("cli-proxy-auth", JSON.stringify({ state: { managementKey: k } }));
   } catch {}
 }, key);
-await page.goto(`${base}/v0/management/plugins/cpa-balancer/status`, { waitUntil: "load", timeout: 30000 });
+await page.goto(`${base}/v0/resource/plugins/cpa-balancer/status`, { waitUntil: "load", timeout: 30000 });
 await page.waitForTimeout(6000);
 const loading = await page.getByText(/loading/i).count();
 const text = (await page.locator("body").innerText()).slice(0, 400).replace(/\s+/g, " ");
