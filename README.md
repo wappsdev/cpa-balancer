@@ -218,20 +218,22 @@ accounts, pin the requests whose advisor uses it to the accounts of its extra mo
 
 - **Only the pinned advisor model pins.** The plugin's request interceptor reads the body before
   the pick and gives the scheduler its verdict in the header `X-Cpa-Balancer-Advisor`:
-  - `1` (pinned) when an advisor tool's `model` is the pin's model, compared as the scheduler
+  - pinned when an advisor tool's `model` is the pin's model, compared as the scheduler
     compares an extra model's name (see "Extra models"), or when the interceptor cannot read
     the advisor's model (see below);
-  - `0` (not pinned) when the request's headers would pin it otherwise (the advisor beta, or the
-    marker a client sent) and the body has no advisor of the pinned model: an advisor of another
-    model (`/advisor` set to Fable, say), or none at all;
+  - not pinned when the request's headers would pin it otherwise (the advisor beta) and the body
+    has no advisor of the pinned model: an advisor of another model (`/advisor` set to Fable, say),
+    or none at all;
   - nothing for any other request.
 
-  A request with `0` is placed as any other: affinity, folder and session pins, fill, move after
+  A request with the verdict not pinned is placed as any other: affinity, folder and session pins, fill, move after
   idle. CPA's plugin host replaces a header of the same name with the interceptor's, so a client
-  cannot choose the verdict. Without a verdict (the interceptor did not run) the scheduler pins a
+  cannot choose the verdict. The two verdict values carry a random part that each CPA process draws
+  for itself, and any other value of the header is no verdict: a client's own value does not unpin a
+  request even when the interceptor did not run. Without a verdict the scheduler pins a
   request when any comma-separated value of any `anthropic-beta` header starts with `beta_prefix`,
   in any letter case and with spaces around it. The beta alone (in the header or in the body's
-  `betas`) selects no advisor model, so it no longer pins a request the interceptor has read.
+  `betas`) selects no advisor model, so it does not pin a request the interceptor has read.
 - **Where the interceptor looks.** CPA decides on the body after translating it to Claude's format,
   and a translator can move a tool from elsewhere (the Responses API's
   `input[].additional_tools`), so the interceptor scans the whole body in the client's format,
@@ -271,8 +273,8 @@ accounts, pin the requests whose advisor uses it to the accounts of its extra mo
   cannot set the status. A request for an extra model is ended the same way.
 - Until a configuration is accepted (for example the first one is invalid), a request with an
   advisor tool of any model, or with the advisor beta and no verdict, is refused rather than
-  handed to CPA's order. A request with the beta and no advisor in the body gets the verdict `0`
-  and goes to CPA's order.
+  handed to CPA's order. A request with the beta and no advisor in the body gets the verdict not
+  pinned and goes to CPA's order.
 - The pin holds like an extra model's: over fill, the home, CPA's own pin, while paused and in
   shadow mode. Session and folder pins only choose among the advisor model's accounts, as for an
   extra model (see above). A pinned request is not a placement of its session, so the Sessions
@@ -601,7 +603,8 @@ buckets, in `apply` mode and not paused; `shadow` and paused hand every pick to 
   pinned account is full or held back. Then the request falls back like any other (with fill on, to
   the first reset with room, in fill's order), and the page says so; the pin returns when the
   account has room. A session pin outranks a folder pin, and either outranks
-  the home. Pins come from the config (`affinity.folder_pins`, `affinity.session_pins`, read only on the
+  the home. A home no request has used for two weeks is dropped (in apply mode), so a project
+  root nobody uses does not stay as load. Pins come from the config (`affinity.folder_pins`, `affinity.session_pins`, read only on the
   page) and from the page (kept in the state file). Limits: 100 folder pins and 200 session pins in
   each place; the state keeps at most 200 project homes (the least recently used one is dropped).
 - **Fable.** A project moves only when its all-models week is full. A full Fable week alone sends that

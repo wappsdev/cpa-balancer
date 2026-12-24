@@ -263,6 +263,9 @@ func (e *Engine) Tick() {
 		e.save()
 		return
 	}
+	if e.cfg.Mode == "apply" { // only then are homes placed and touched
+		e.locked(func() { e.dirty = e.st.ExpireHomes(now) || e.dirty })
+	}
 	e.probeDue(now, nil)
 	// Accounts switched to here or by OnUsage since the last tick, if they are still chosen.
 	switched := map[string]bool{}

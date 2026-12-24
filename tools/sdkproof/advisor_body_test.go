@@ -60,14 +60,15 @@ func TestProofAdvisorBodiesAsCPAReadsThem(t *testing.T) {
 }
 
 func TestProofTheClaudeExecutorDoesNotForwardTheAdvisorMarker(t *testing.T) {
-	for _, verdict := range []string{"1", "0"} {
-		for _, confirmed := range []bool{false, true} {
+	for _, verdict := range []string{"1.proof", "0.proof"} {
+		for _, mode := range []struct{ confirmed, uncloak bool }{{false, false}, {false, true}, {true, false}, {true, true}} {
 			upstream := http.Header{}
 			copyClaudeCallerFingerprintHeaders(upstream, http.Header{
 				"X-Cpa-Balancer-Advisor": {verdict}, "Anthropic-Beta": {"oauth-2025-04-20"}, "X-Claude-Code-Session-Id": {"s"},
-			}, confirmed)
-			if upstream.Get("X-Cpa-Balancer-Advisor") != "" || upstream.Get("Anthropic-Beta") == "" {
-				t.Fatalf("Claude Code %v, marker %s: upstream headers %v, want the beta and no marker", confirmed, verdict, upstream)
+			}, mode.confirmed, mode.uncloak)
+			// uncloaked, CPA copies no beta here; the marker it copies in no mode
+			if upstream.Get("X-Cpa-Balancer-Advisor") != "" || (!mode.uncloak && upstream.Get("Anthropic-Beta") == "") {
+				t.Fatalf("%+v, marker %s: upstream headers %v, want no marker", mode, verdict, upstream)
 			}
 		}
 	}

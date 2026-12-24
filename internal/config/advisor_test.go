@@ -55,7 +55,7 @@ func TestTheAdvisorMarkerPinsARequestLikeTheBeta(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, key := range []string{AdvisorMarker, "x-cpa-balancer-advisor"} {
-		if m, ok := cfg.AdvisorModel(map[string][]string{key: {"1"}}); !ok || m.ID != "claude-mythos-9-1" {
+		if m, ok := cfg.AdvisorModel(map[string][]string{key: {MarkPinned}}); !ok || m.ID != "claude-mythos-9-1" {
 			t.Fatalf("%s: got %+v %v", key, m, ok)
 		}
 	}
@@ -229,20 +229,20 @@ func TestTheInterceptorsVerdictDecidesOverTheBeta(t *testing.T) {
 	cfg := pinnedConfig(t)
 	beta := "oauth-2025-04-20,advisor-tool-2026-03-01"
 	for _, h := range []map[string][]string{
-		{"Anthropic-Beta": {beta}, AdvisorMarker: {"0"}},
-		{"anthropic-beta": {beta}, "x-cpa-balancer-advisor": {" 0 "}},
-		{AdvisorMarker: {"0"}},
+		{"Anthropic-Beta": {beta}, AdvisorMarker: {MarkNotPinned}},
+		{"anthropic-beta": {beta}, "x-cpa-balancer-advisor": {" " + MarkNotPinned + " "}},
+		{AdvisorMarker: {MarkNotPinned}},
 	} {
 		if _, ok := cfg.AdvisorModel(h); ok {
 			t.Fatalf("%v: the interceptor found no advisor of the pinned model, so the beta does not pin", h)
 		}
 	}
 	for _, h := range []map[string][]string{
-		{"Anthropic-Beta": {beta}, AdvisorMarker: {"1"}},
-		{AdvisorMarker: {"1"}},
-		{AdvisorMarker: {"0", "1"}}, // any value but the verdict 0 pins
-		{AdvisorMarker: {"yes"}},
-		{"Anthropic-Beta": {beta}}, // no verdict (the interceptor did not run): the beta pins
+		{"Anthropic-Beta": {beta}, AdvisorMarker: {MarkPinned}},
+		{AdvisorMarker: {MarkPinned}},
+		{AdvisorMarker: {MarkNotPinned, MarkPinned}},     // the verdict pinned wins
+		{"Anthropic-Beta": {beta}, AdvisorMarker: {"0"}}, // a client's value is no verdict
+		{"Anthropic-Beta": {beta}},                       // no verdict (the interceptor did not run): the beta pins
 	} {
 		if _, ok := cfg.AdvisorModel(h); !ok {
 			t.Fatalf("%v: want pinned", h)

@@ -65,7 +65,7 @@ func TestTheInterceptorMarksARequestWhoseBodyCarriesTheAdvisor(t *testing.T) {
 	}
 	// the marker pins the request: the advisor's account takes it
 	raw, _ := json.Marshal(pluginapi.SchedulerPickRequest{Providers: []string{"claude"}, Model: "m",
-		Options:    pluginapi.SchedulerOptions{Headers: map[string][]string{config.AdvisorMarker: {"1"}}},
+		Options:    pluginapi.SchedulerOptions{Headers: map[string][]string{config.AdvisorMarker: {config.MarkPinned}}},
 		Candidates: []pluginapi.SchedulerAuthCandidate{{ID: "a.json", Provider: "claude"}, {ID: "b.json", Provider: "claude"}}})
 	if got := envelope[pluginapi.SchedulerPickResponse](t, dispatch(pluginabi.MethodSchedulerPick, raw)); got.AuthID != "b.json" {
 		t.Fatalf("a marked request = %+v, want the advisor's account", got)
@@ -83,7 +83,7 @@ func TestTheInterceptorLeavesRequestsAloneWithoutAnAdvisorPin(t *testing.T) {
 func TestTheInterceptorChangesNothingAfterThePick(t *testing.T) {
 	configureYAML(t, extraConfig(t, extraYAML+"advisor_pin: {model: claude-mythos-9-1}\n"))
 	t.Cleanup(func() { shutdown(); ticks.Wait() })
-	raw, _ := json.Marshal(pluginapi.RequestInterceptRequest{Model: "claude-opus-5-5", Headers: map[string][]string{config.AdvisorMarker: {"1"}}, Body: []byte(advisorBody)})
+	raw, _ := json.Marshal(pluginapi.RequestInterceptRequest{Model: "claude-opus-5-5", Headers: map[string][]string{config.AdvisorMarker: {config.MarkPinned}}, Body: []byte(advisorBody)})
 	got := envelope[pluginapi.RequestInterceptResponse](t, dispatch(pluginabi.MethodRequestInterceptAfter, raw))
 	if len(got.Headers) != 0 || len(got.ClearHeaders) != 0 || len(got.Body) != 0 || got.Terminate {
 		t.Fatalf("after the pick = %+v, want no change", got)
@@ -101,7 +101,7 @@ func TestWithoutAnEngineARequestWithTheAdvisorIsRefused(t *testing.T) {
 			Candidates: []pluginapi.SchedulerAuthCandidate{{ID: "a.json", Provider: "claude"}}})
 		return envelope[pluginapi.SchedulerPickResponse](t, dispatch(pluginabi.MethodSchedulerPick, raw))
 	}
-	for _, h := range []map[string][]string{{"Anthropic-Beta": {"oauth-2025-04-20,advisor-tool-2026-03-01"}}, {config.AdvisorMarker: {"1"}}} {
+	for _, h := range []map[string][]string{{"Anthropic-Beta": {"oauth-2025-04-20,advisor-tool-2026-03-01"}}, {config.AdvisorMarker: {config.MarkPinned}}} {
 		if got := pick(h); !got.Handled || !got.Reject || got.RejectCode != engine.ExtraModelUnavailable || got.DelegateBuiltin != "" {
 			t.Fatalf("%v: pick = %+v, want a refusal", h, got)
 		}
@@ -205,7 +205,7 @@ func TestARequestWhoseAdvisorUsesAnotherModelGetsANormalAccount(t *testing.T) {
 		{"another advisor model, with the beta", otherAdvisorBody, beta},
 		{"another advisor model, only in the body", otherAdvisorBody, nil},
 		{"the beta without an advisor in the body", `{"model":"claude-opus-5-5"}`, beta},
-		{"a client's own marker", otherAdvisorBody, map[string][]string{config.AdvisorMarker: {config.MarkPinned}}},
+		{"a client's own marker", otherAdvisorBody, map[string][]string{config.AdvisorMarker: {"1"}}},
 	} {
 		if got := interceptThenPick(t, c.body, c.headers); got.AuthID != "a.json" || got.Reject {
 			t.Fatalf("%s: pick = %+v, want a.json", c.name, got)

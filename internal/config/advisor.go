@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"crypto/rand"
 	"fmt"
 	"regexp"
 	"slices"
@@ -63,16 +64,20 @@ func (c Config) validateAdvisorPin() error {
 // a client sent) but no advisor of the pinned model. CPA adds the advisor beta itself, after the
 // pick, when the body declares an advisor tool, so without the marker such a request would pass
 // the pin. CPA's plugin host replaces a header of the same name with the interceptor's, so a client
-// cannot set the verdict while the interceptor runs. The marker stays in the request's headers
-// (CPA's plugin host drops an after-auth interceptor's ClearHeaders), but CPA's claude executor
-// forwards only its own list of client headers, so it never reaches the upstream.
+// cannot set the verdict while the interceptor runs; when it does not run, the header holds what
+// the client wrote, and that is no verdict, as only the process knows its values. The marker stays
+// in the request's headers (CPA's plugin host drops an after-auth interceptor's ClearHeaders), but
+// CPA's claude executor forwards only its own list of client headers, so it never reaches the
+// upstream.
 const AdvisorMarker = "X-Cpa-Balancer-Advisor"
 
-// The values of AdvisorMarker.
-const (
-	MarkPinned    = "1"
-	MarkNotPinned = "0"
-)
+// The values of AdvisorMarker that are a verdict, drawn anew by each process.
+var MarkPinned, MarkNotPinned = verdictValues()
+
+func verdictValues() (pinned, not string) {
+	nonce := rand.Text()
+	return "1." + nonce, "0." + nonce
+}
 
 // AdvisorModel is the extra model whose accounts a request must use because it carries the pinned
 // advisor. See AdvisorRequested.
@@ -85,20 +90,22 @@ func (c Config) AdvisorModel(headers map[string][]string) (ExtraModel, bool) {
 }
 
 // AdvisorRequested reports whether request headers pin the request to the advisor's accounts. The
-// interceptor's verdict decides: a marker that is MarkNotPinned in every value does not pin, a
-// marker with any other value does. Without a marker (the interceptor did not run) the request is
-// pinned when an anthropic-beta value (a header may hold several, comma-separated, and come more
-// than once) starts with prefix, in any case.
+// interceptor's verdict decides: a marker holding MarkPinned pins, else one holding MarkNotPinned
+// does not. Without a verdict (the interceptor did not run; any other marker value is none) the
+// request is pinned when an anthropic-beta value (a header may hold several, comma-separated, and
+// come more than once) starts with prefix, in any case.
 func AdvisorRequested(headers map[string][]string, prefix string) bool {
 	marked, beta := false, false
 	for key, values := range headers {
 		switch {
 		case strings.EqualFold(key, AdvisorMarker):
 			for _, value := range values {
-				if strings.TrimSpace(value) != MarkNotPinned {
+				switch strings.TrimSpace(value) {
+				case MarkPinned:
 					return true
+				case MarkNotPinned:
+					marked = true
 				}
-				marked = true
 			}
 		case strings.EqualFold(key, "anthropic-beta"):
 			for _, value := range values {

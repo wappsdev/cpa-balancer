@@ -2,6 +2,7 @@ package state
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -18,6 +19,10 @@ const (
 	PinFolder  = "folder"
 	PinSession = "session"
 )
+
+// HomeTTL is how long a home nobody used is kept. It is two weekly windows: the account's week has
+// reset since, so a session that returns is placed afresh either way.
+const HomeTTL = 14 * 24 * time.Hour
 
 // Home is the account a project stays on until that account is full.
 type Home struct {
@@ -120,6 +125,13 @@ func (s *State) TouchHome(project string, now time.Time) {
 	if h, ok := s.Affinity.Homes[project]; ok && now.After(h.Last) {
 		h.Last = now
 	}
+}
+
+// ExpireHomes drops the homes unused for longer than HomeTTL and reports whether it dropped one.
+func (s *State) ExpireHomes(now time.Time) bool {
+	before := len(s.Affinity.Homes)
+	maps.DeleteFunc(s.Affinity.Homes, func(_ string, h *Home) bool { return now.Sub(h.Last) > HomeTTL })
+	return len(s.Affinity.Homes) != before
 }
 
 // SetPin pins a folder or a main session to an account. A new pin past the limit is refused, never

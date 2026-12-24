@@ -42,11 +42,20 @@ const (
 	advisorText = "All accounts approved for the claude-proof-advisor advisor are unavailable; switch the advisor to another model (/advisor) to keep working"
 )
 
-// headersPin is the scheduler's rule: a marker with any value but "0" pins, and without a marker
-// the advisor beta does.
+// The plugin's two verdict values are drawn by its process; these stand for them.
+const (
+	markPinned    = "1.proof"
+	markNotPinned = "0.proof"
+)
+
+// headersPin is the scheduler's rule: the verdict "pinned" pins, else the verdict "not pinned" does
+// not; without a verdict (no marker, or one a client wrote) the advisor beta pins.
 func headersPin(h http.Header) bool {
-	if values := h.Values(marker); len(values) > 0 {
-		return slices.ContainsFunc(values, func(v string) bool { return v != "0" })
+	switch values := h.Values(marker); {
+	case slices.Contains(values, markPinned):
+		return true
+	case slices.Contains(values, markNotPinned):
+		return false
 	}
 	return strings.Contains(strings.ToLower(h.Get("Anthropic-Beta")), "advisor-tool-")
 }
@@ -63,10 +72,10 @@ func (m markInterceptor) InterceptRequestBeforeAuth(_ context.Context, req plugi
 				ResponseHeaders: http.Header{"Content-Type": {"application/json"}},
 				ResponseBody:    []byte(`{"type":"error","error":{"type":"rate_limit_error","message":"` + advisorText + `"}}`)}, nil
 		}
-		return pluginapi.RequestInterceptResponse{Headers: http.Header{marker: {"1"}}}, nil
+		return pluginapi.RequestInterceptResponse{Headers: http.Header{marker: {markPinned}}}, nil
 	}
 	if headersPin(req.Headers) {
-		return pluginapi.RequestInterceptResponse{Headers: http.Header{marker: {"0"}}}, nil
+		return pluginapi.RequestInterceptResponse{Headers: http.Header{marker: {markNotPinned}}}, nil
 	}
 	return pluginapi.RequestInterceptResponse{}, nil
 }
@@ -227,8 +236,8 @@ func TestProofAnAdvisorOnlyInTheBodyIsPinnedThroughTheHandler(t *testing.T) {
 		if auths, _ := exec.take(); !slices.Equal(auths, []string{"auth-a"}) {
 			t.Fatalf("%s: served by %v, want auth-a", c.name, auths)
 		}
-		if len(sched.markers) != 1 || !slices.Equal(sched.markers[0], []string{"0"}) {
-			t.Fatalf("%s: the scheduler saw the marker %q, want only the verdict 0", c.name, sched.markers)
+		if len(sched.markers) != 1 || !slices.Equal(sched.markers[0], []string{markNotPinned}) {
+			t.Fatalf("%s: the scheduler saw the marker %q, want only the verdict not pinned", c.name, sched.markers)
 		}
 	}
 
