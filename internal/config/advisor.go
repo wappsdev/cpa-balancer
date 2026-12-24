@@ -128,6 +128,33 @@ func (c Config) PinnedAdvisorInBody(body []byte) bool {
 // maxBodyDepth bounds the scan of a body: a body nested deeper is taken to carry the advisor.
 const maxBodyDepth = 64
 
+// tooDeep reports whether a body opens containers inside containers past what the scan takes,
+// counting brackets outside strings in one pass. It runs before gjson, whose validator recurses
+// once per level with no limit: a few million "[" overflow the stack, and that ends the process
+// (CPA), which no recover can stop. It reads strings as JSON does, so up to the first byte that
+// makes a body invalid its count is the validator's depth.
+func tooDeep(body []byte) bool {
+	depth, inString := 0, false
+	for i := 0; i < len(body); i++ {
+		switch c := body[i]; {
+		case inString && c == '\\':
+			i++ // the escaped byte, a quote too, does not end the string
+		case c == '"':
+			inString = !inString
+		case inString:
+		case c == '[' || c == '{':
+			// maxBodyDepth+1 containers hold values at maxBodyDepth+1 levels, which advisorIn
+			// pins; an empty one there it lets through, so the first container past it is one more
+			if depth++; depth > maxBodyDepth+1 {
+				return true
+			}
+		case c == ']' || c == '}':
+			depth--
+		}
+	}
+	return false
+}
+
 // advisorResults are the types of the blocks an advisor's earlier calls leave in the turns. They
 // carry no model, and in the turns they do not turn the advisor on: the tool in the request does.
 // In a tool list they count as the advisor tool, as CPA reads them there (see AdvisorInBody).
@@ -167,7 +194,7 @@ func AdvisorInBody(body []byte, pinned func(model string) bool) bool {
 	if len(bytes.TrimSpace(body)) == 0 {
 		return false
 	}
-	if !gjson.ValidBytes(body) {
+	if tooDeep(body) || !gjson.ValidBytes(body) {
 		return true
 	}
 	root := gjson.ParseBytes(body)
