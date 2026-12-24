@@ -240,34 +240,34 @@ func (c Config) Validate() error {
 	seen := map[string]bool{}
 	for _, a := range c.Accounts {
 		if a.AuthFile == "" || seen[a.AuthFile] {
-			return fmt.Errorf("account auth files must be unique and non-empty, got %q", a.AuthFile)
+			return fmt.Errorf("account auth files must be unique and non-empty, got %q", shortName(a))
 		}
 		seen[a.AuthFile] = true
 		switch {
 		case a.Reserve != "" && a.Reserve != ReserveOff && a.Reserve != ReserveDefault && a.Reserve != ReserveCustom:
-			return fmt.Errorf("%s: reserve must be off, default or custom, got %q", a.AuthFile, a.Reserve)
+			return fmt.Errorf("%s: reserve must be off, default or custom, got %q", shortName(a), a.Reserve)
 		case a.Reserve == ReserveCustom:
 			if err := validSteps(a.ReserveSteps, th.FinalCap, 7*24); err != nil {
-				return fmt.Errorf("%s: %w", a.AuthFile, err)
+				return fmt.Errorf("%s: %w", shortName(a), err)
 			}
 		case len(a.ReserveSteps) > 0:
-			return fmt.Errorf("%s: reserve_steps go only with a custom reserve", a.AuthFile)
+			return fmt.Errorf("%s: reserve_steps go only with a custom reserve", shortName(a))
 		}
 		if len(a.SessionSteps) > 0 {
 			if err := validSteps(a.SessionSteps, 100, 5); err != nil {
-				return fmt.Errorf("%s: 5-hour limit: %w", a.AuthFile, err)
+				return fmt.Errorf("%s: 5-hour limit: %w", shortName(a), err)
 			}
 		}
 		if a.Label != "" && !labelPattern.MatchString(a.Label) {
 			return fmt.Errorf("label %q must be one word of up to 20 letters, digits, - or _", a.Label)
 		}
 	}
-	taken := map[string]string{}
-	for file, name := range c.Names() {
-		if other, ok := taken[strings.ToLower(name)]; ok {
-			return fmt.Errorf("accounts %s and %s are both named %q; give one a label", other, file, name)
+	taken := map[string]bool{}
+	for _, name := range c.Names() {
+		if taken[strings.ToLower(name)] {
+			return fmt.Errorf("two accounts are both named %q; give one a label", name)
 		}
-		taken[strings.ToLower(name)] = file
+		taken[strings.ToLower(name)] = true
 	}
 	if err := c.validateExtraModels(); err != nil {
 		return err
@@ -353,6 +353,19 @@ var authPrefix = regexp.MustCompile(`^(claude|codex)-[0-9a-f]+-`)
 // emailOf is the e-mail inside a CPA auth file name, or the name itself.
 func emailOf(authFile string) string {
 	return strings.TrimSuffix(authPrefix.ReplaceAllString(authFile, ""), ".json")
+}
+
+// shortName names an account in an error message, which reaches the log: its label, else the local
+// part of its e-mail.
+func shortName(a Account) string {
+	if a.Label != "" {
+		return a.Label
+	}
+	name := emailOf(a.AuthFile)
+	if at := strings.LastIndex(name, "@"); at >= 0 {
+		name = name[:at]
+	}
+	return name
 }
 
 // Names is each account's name, by auth file: its label, else the e-mail's local part (user for

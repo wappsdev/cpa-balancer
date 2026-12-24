@@ -100,7 +100,9 @@ func (s *State) SetHome(project, account string, now time.Time) {
 	if len(a.Homes) > MaxHomes {
 		keys := make([]string, 0, len(a.Homes))
 		for k := range a.Homes {
-			keys = append(keys, k)
+			if k != project { // the one being placed, whatever the times of the others say
+				keys = append(keys, k)
+			}
 		}
 		oldest := slices.MinFunc(keys, func(x, y string) int {
 			if c := a.Homes[x].Last.Compare(a.Homes[y].Last); c != 0 {

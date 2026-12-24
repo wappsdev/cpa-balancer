@@ -112,7 +112,12 @@ func Handle(req pluginapi.ManagementRequest, api API) pluginapi.ManagementRespon
 			return pluginapi.ManagementResponse{StatusCode: http.StatusOK, Body: body, Headers: headers}
 		}
 	}
-	switch req.Method + " " + strings.TrimPrefix(req.Path, routeBase) {
+	// the host asks for the management key on routeBase; a path without it reaches nothing
+	route, found := strings.CutPrefix(req.Path, routeBase)
+	if !found {
+		return text(http.StatusNotFound, "not found")
+	}
+	switch req.Method + " " + route {
 	case "GET /status":
 		return jsonResponse(api.Status(), nil)
 	case "GET /history":

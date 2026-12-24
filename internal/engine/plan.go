@@ -40,7 +40,7 @@ func (e *Engine) refreshPlan(name, index string, now time.Time) {
 	acc := e.st.Account(name)
 	if err != nil {
 		acc.PlanCheckedAt = now.Add(planRetry - planEvery)
-		e.host.Log("warn", fmt.Sprintf("cpa-balancer: plan of %s: %v", name, err))
+		e.log("warn", fmt.Sprintf("cpa-balancer: plan of %s: %v", name, err))
 	} else {
 		acc.Plan, acc.PlanCheckedAt = plan, now
 	}

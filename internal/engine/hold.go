@@ -11,14 +11,6 @@ import (
 	"github.com/wappsdev/cpa-balancer/internal/quota"
 )
 
-// label is the account's configured label, else its auth file.
-func label(a config.Account) string {
-	if a.Label != "" {
-		return a.Label
-	}
-	return a.AuthFile
-}
-
 // PinHeld is the refusal code of a request whose pinned account is at a limit while
 // affinity.hold_pins is on.
 const PinHeld = "pinned_account_held"
@@ -68,7 +60,7 @@ func (e *Engine) holdPinned(account string, b quota.Bucket, now time.Time) (plug
 		}
 		return pluginapi.SchedulerPickResponse{Handled: true, Reject: true, RejectCode: PinHeld,
 			RejectReason: fmt.Sprintf("This project is pinned to %s, which is at a limit (%s); the balancer holds its work until %s instead of using another account (affinity.hold_pins)",
-				label(a), why, until.Local().Format("Mon 2 Jan 15:04 MST"))}, true
+				e.cfg.Names()[account], why, until.Local().Format("Mon 2 Jan 15:04 MST"))}, true
 	}
 	return pluginapi.SchedulerPickResponse{}, false
 }

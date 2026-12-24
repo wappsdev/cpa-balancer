@@ -36,9 +36,31 @@ type ExtraModel struct {
 //     again (CPA's thinking.ParseSuffix and canonicalModelKey);
 //   - compared without regard to case (CPA's provider lookup falls back to lower case, and its
 //     check that an auth serves a model uses strings.EqualFold);
-//   - an auth prefix ("p/") and a context marker ("[1m]") dropped as well.
+//   - an auth prefix ("p/") and a context marker ("[1m]") dropped as well;
+//   - all of that again until nothing changes, so no order of the suffixes escapes.
 func (c Config) ExtraModel(requested string) (ExtraModel, bool) {
-	name := strings.TrimSpace(requested)
+	name := requested
+	// Bounded, as the name is the client's: CPA itself cuts one of each, so more never route.
+	for range maxNamePasses {
+		next := stripName(name)
+		if next == name {
+			break
+		}
+		name = next
+	}
+	for _, m := range c.ExtraModels {
+		if strings.EqualFold(m.ID, name) {
+			return m, true
+		}
+	}
+	return ExtraModel{}, false
+}
+
+const maxNamePasses = 8
+
+// stripName takes one thinking suffix, the auth prefixes and the context markers off a model name.
+func stripName(name string) string {
+	name = strings.TrimSpace(name)
 	if strings.HasSuffix(name, ")") {
 		if i := strings.LastIndexByte(name, '('); i >= 0 {
 			name = strings.TrimSpace(name[:i])
@@ -50,13 +72,7 @@ func (c Config) ExtraModel(requested string) (ExtraModel, bool) {
 	if i := strings.IndexByte(name, '['); i >= 0 {
 		name = name[:i]
 	}
-	name = strings.TrimSpace(name)
-	for _, m := range c.ExtraModels {
-		if strings.EqualFold(m.ID, name) {
-			return m, true
-		}
-	}
-	return ExtraModel{}, false
+	return strings.TrimSpace(name)
 }
 
 // InFableShare: a request for the model draws on the weekly limit Fable and Mythos share. That is

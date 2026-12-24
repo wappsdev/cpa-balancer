@@ -155,7 +155,7 @@ func (e *Engine) newSession(root, project string, offered map[string]bool, now t
 	e.st.PlaceHome(project, best, why, now)
 	e.dirty = true
 	if h != nil && h.Account != best {
-		e.host.Log("info", fmt.Sprintf("cpa-balancer: fill moved a project from %q to %q", h.Account, best))
+		e.log("info", fmt.Sprintf("cpa-balancer: fill moved a project from %q to %q", h.Account, best))
 	}
 	e.startOn(root, best, now)
 	return best, why

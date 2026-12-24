@@ -85,7 +85,7 @@ func (e *Engine) alertLogins() {
 	})
 	for _, p := range todo {
 		if err := notifier.Notify("An account needs a new login", p.text); err != nil {
-			e.host.Log("warn", "cpa-balancer: login alert not sent: "+err.Error())
+			e.log("warn", "cpa-balancer: login alert not sent: "+err.Error())
 			continue
 		}
 		e.locked(func() {

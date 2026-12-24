@@ -206,7 +206,7 @@ func (e *Engine) homeOf(project string, now time.Time) string {
 		e.st.SetHome(project, best, now)
 		e.dirty = true
 		if h != nil {
-			e.host.Log("info", fmt.Sprintf("cpa-balancer: a project moved from %q to %q: its account is full", h.Account, best))
+			e.log("info", fmt.Sprintf("cpa-balancer: a project moved from %q to %q: its account is full", h.Account, best))
 		}
 		return best
 	case h != nil:

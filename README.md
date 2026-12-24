@@ -147,7 +147,8 @@ A Claude Mythos model that CPA's catalog does not have can be served through cho
   where the session started; the move costs one prompt-cache rebuild), and `affinity.move_idle_after`
   (a session idle for longer is placed again as if it started).
 - The scheduler matches the model name the way CPA routes it: spaces around it, letter case, a
-  thinking suffix such as `(high)`, an auth prefix and a `[1m]` marker do not escape the pin.
+  thinking suffix such as `(high)`, an auth prefix and a `[1m]` marker do not escape the pin, in
+  any order.
 - An id must start with `claude-mythos-` (lower case). Every request for an extra model is pinned,
   so an id that is also a catalog model would pin all of that model's traffic. The plugin cannot
   read CPA's catalog, and CPA updates the catalog from the network, so the family name is the rule.
@@ -770,6 +771,10 @@ repository holds none.
 |---|---|
 | `CPA_BALANCER_DISCORD_WEBHOOK_URL` | A Discord webhook URL in CPA's environment (wins when set). |
 | `~/.cli-proxy-api/cpa-balancer/discord-webhook` | The same URL on the first line of a file. It must be a regular file (not a symlink) of the user running CPA, at most 4 KiB, with mode 0600; anything else is refused with a log line that names the problem. |
+
+Either must be an `https` URL on `discord.com`, `discordapp.com`, `ptb.discord.com` or
+`canary.discord.com`; any other is refused with a log line and alerts are off. The log names
+accounts as the page does, not by their auth files.
 
 Prefer the file. CPA is started by `brew services` (a launchd job), which does not read your
 shell profile, and Homebrew regenerates the job's property list when the service is

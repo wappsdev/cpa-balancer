@@ -3,7 +3,9 @@ package engine
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -41,8 +43,10 @@ type credential struct {
 type Engine struct {
 	cfg  config.Config // immutable; reconfigure builds a new engine
 	host Host
-	now  func() time.Time
-	rec  *history.Recorder // shared across engines; nil disables history
+	// names turns auth file names into account names, for the log
+	names *strings.Replacer
+	now   func() time.Time
+	rec   *history.Recorder // shared across engines; nil disables history
 
 	tickMu      sync.Mutex // serializes Tick
 	saveMu      sync.Mutex // serializes the writes of the state file, so an older state cannot land last
@@ -87,6 +91,28 @@ func (e *Engine) rlocked(f func()) {
 // writeState writes the state file; a test swaps it for one that waits.
 var writeState = state.Write
 
+// unconfigured is an auth file name with an e-mail in it: one of an account no longer configured.
+var unconfigured = regexp.MustCompile(`[^\s"']*@[^\s"']*\.json`)
+
+// log writes to CPA's log with each account by its name, as the page shows it: an auth file's name
+// holds the account's e-mail.
+func (e *Engine) log(level, message string) {
+	e.host.Log(level, unconfigured.ReplaceAllString(e.names.Replace(message), "(another account)"))
+}
+
+// accountNames replaces each configured auth file's name by the account's name.
+func accountNames(cfg config.Config) *strings.Replacer {
+	names := cfg.Names()
+	files := slices.Sorted(maps.Keys(names))
+	// the longest first: one file's name may end another's
+	slices.SortStableFunc(files, func(a, b string) int { return len(b) - len(a) })
+	var pairs []string
+	for _, file := range files {
+		pairs = append(pairs, file, names[file])
+	}
+	return strings.NewReplacer(pairs...)
+}
+
 var delegate = pluginapi.SchedulerPickResponse{DelegateBuiltin: pluginapi.SchedulerBuiltinFillFirst, Handled: true}
 
 func New(cfg config.Config, host Host, now func() time.Time, rec *history.Recorder) *Engine {
@@ -95,7 +121,7 @@ func New(cfg config.Config, host Host, now func() time.Time, rec *history.Record
 		host.Log("warn", "cpa-balancer: state not loaded, starting empty: "+err.Error())
 		st = state.New()
 	}
-	e := &Engine{cfg: cfg, host: host, now: now, rec: rec, st: st, credentials: map[string]credential{}, switchedTo: map[string]bool{}, projects: affinity.NewProjects(cfg.Affinity.ProjectsDir, now), repos: affinity.NewRepos(now)}
+	e := &Engine{cfg: cfg, host: host, names: accountNames(cfg), now: now, rec: rec, st: st, credentials: map[string]credential{}, switchedTo: map[string]bool{}, projects: affinity.NewProjects(cfg.Affinity.ProjectsDir, now), repos: affinity.NewRepos(now)}
 	e.repos.Restore(st.Affinity.Links)
 	if rec != nil { // sessions a header placed in a project, before a transcript could, keep it across a restart
 		for _, root := range rec.Sessions(now()).Week.AllRoots {
@@ -168,7 +194,7 @@ func (e *Engine) recompute(now time.Time) {
 		}
 		e.st.AddChange(state.Change{At: now, Bucket: x.b, From: prev.Account, To: x.c.Account, Reason: x.c.Reason})
 		e.rec.AddEvent(history.Event{At: now, Kind: "switch", Bucket: string(x.b), From: prev.Account, To: x.c.Account, Reason: x.c.Reason})
-		e.host.Log("info", fmt.Sprintf("cpa-balancer: %s %q -> %q (%s)", x.b, prev.Account, x.c.Account, x.c.Reason))
+		e.log("info", fmt.Sprintf("cpa-balancer: %s %q -> %q (%s)", x.b, prev.Account, x.c.Account, x.c.Reason))
 		e.dirty = true
 	}
 	e.snaps, e.decision = snaps, d
@@ -298,7 +324,7 @@ func (e *Engine) Tick() {
 func (e *Engine) refreshCredentials() {
 	files, err := e.host.AuthList()
 	if err != nil {
-		e.host.Log("warn", "cpa-balancer: auth list failed: "+err.Error())
+		e.log("warn", "cpa-balancer: auth list failed: "+err.Error())
 		return
 	}
 	now := e.now()
@@ -361,14 +387,14 @@ func (e *Engine) probeDue(now time.Time, onlySwitched map[string]bool) bool {
 			acc := e.st.Account(j.name)
 			acc.LastProbe, acc.RetryAfter = now, res.RetryAfter
 			if res.Err != nil {
-				e.host.Log("warn", fmt.Sprintf("cpa-balancer: probe %s failed: %v", j.name, res.Err))
+				e.log("warn", fmt.Sprintf("cpa-balancer: probe %s failed: %v", j.name, res.Err))
 			} else {
 				acc.Probe = res.Readings
 				acc.NoFiveHour, acc.NoFable = !res.Limits[quota.Session], !res.Limits[quota.Fable]
 				session, has := res.Readings[quota.Session]
 				if !acc.AnchorMainModel && policy.AnchorDidNotStartWindow(session, has, acc.AnchorReading, acc.LastAnchor) {
 					acc.AnchorMainModel = true
-					e.host.Log("warn", fmt.Sprintf("cpa-balancer: anchor %s: Haiku did not start the 5-hour window; using %s from now on",
+					e.log("warn", fmt.Sprintf("cpa-balancer: anchor %s: Haiku did not start the 5-hour window; using %s from now on",
 						j.name, e.cfg.Anchor.FallbackModel))
 				}
 				anySuccess = true
@@ -408,7 +434,7 @@ func (e *Engine) anchorIdle(now time.Time) {
 	anchored := false
 	for _, name := range targets {
 		if e.cfg.Mode != "apply" {
-			e.host.Log("info", "cpa-balancer: would anchor "+name)
+			e.log("info", "cpa-balancer: would anchor "+name)
 			continue
 		}
 		req := anchor.Request(name, useMain[name], e.cfg.Anchor.Model, e.cfg.Anchor.FallbackModel)
@@ -418,15 +444,15 @@ func (e *Engine) anchorIdle(now time.Time) {
 			acc.LastAnchor, acc.AnchorRetryAfter = now, time.Time{}
 			switch {
 			case err != nil:
-				e.host.Log("warn", fmt.Sprintf("cpa-balancer: anchor %s failed: %v", name, err))
+				e.log("warn", fmt.Sprintf("cpa-balancer: anchor %s failed: %v", name, err))
 			case resp.StatusCode != http.StatusOK:
 				acc.AnchorRetryAfter = probe.RetryAfter(resp.Headers, now)
-				e.host.Log("warn", fmt.Sprintf("cpa-balancer: anchor %s failed: HTTP %d", name, resp.StatusCode))
+				e.log("warn", fmt.Sprintf("cpa-balancer: anchor %s failed: HTTP %d", name, resp.StatusCode))
 			default:
 				if r, ok := anchor.WindowReading(resp, now); ok {
 					acc.AnchorReading = &r
 				}
-				e.host.Log("info", fmt.Sprintf("cpa-balancer: anchored %s with %s", name, req.Model))
+				e.log("info", fmt.Sprintf("cpa-balancer: anchored %s with %s", name, req.Model))
 				e.rec.AddEvent(history.Event{At: now, Kind: "anchor", Account: name, Model: req.Model})
 				anchored = true
 			}
@@ -468,7 +494,7 @@ func (e *Engine) write() {
 		}
 	}
 	if err != nil {
-		e.host.Log("warn", "cpa-balancer: state not saved: "+err.Error())
+		e.log("warn", "cpa-balancer: state not saved: "+err.Error())
 	}
 }
 
@@ -517,6 +543,6 @@ func (e *Engine) record(now time.Time) {
 	})
 	e.rec.Snapshot(now, active, levels)
 	if err := e.rec.Flush(now); err != nil {
-		e.host.Log("warn", "cpa-balancer: history not written: "+err.Error())
+		e.log("warn", "cpa-balancer: history not written: "+err.Error())
 	}
 }

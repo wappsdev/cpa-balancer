@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -32,6 +33,9 @@ type Notifier interface {
 }
 
 var client = &http.Client{Timeout: 10 * time.Second}
+
+// discordHosts are the hosts of a Discord webhook's address.
+var discordHosts = []string{"discord.com", "discordapp.com", "ptb.discord.com", "canary.discord.com"}
 
 // Discord posts to a Discord webhook.
 type Discord struct{ url string }
@@ -82,10 +86,10 @@ func FromEnv(getenv func(string) string, home string, log func(level, message st
 		}
 	}
 	if raw != "" {
-		if u, err := url.Parse(raw); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" {
+		if u, err := url.Parse(raw); err == nil && u.Scheme == "https" && slices.Contains(discordHosts, strings.ToLower(u.Hostname())) {
 			return NewDiscord(raw)
 		}
-		log("warn", "cpa-balancer: "+source+" is not an http(s) URL; alerts are off")
+		log("warn", "cpa-balancer: "+source+" is not the https URL of a Discord webhook; alerts are off")
 		return nil
 	}
 	log("info", "cpa-balancer: alerts are off; set "+DiscordEnv+" or write the webhook URL to ~/"+DiscordFile+" (mode 0600) to be told when an account needs a new login")

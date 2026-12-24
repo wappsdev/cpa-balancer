@@ -214,7 +214,7 @@ func (e *Engine) carryOut(places map[string]plan.Place, now time.Time) (moved in
 		e.dirty = true
 	}
 	if moved > 0 {
-		e.host.Log("info", fmt.Sprintf("cpa-balancer: the plan moved %d of %d projects", moved, len(places)))
+		e.log("info", fmt.Sprintf("cpa-balancer: the plan moved %d of %d projects", moved, len(places)))
 	}
 	return moved
 }
@@ -270,7 +270,7 @@ func (e *Engine) noteRight(name string, acc *state.Account, old, cur quota.Readi
 	if !used {
 		what = "ended"
 	}
-	e.host.Log("info", fmt.Sprintf("cpa-balancer: the reset right of %q %s", name, what))
+	e.log("info", fmt.Sprintf("cpa-balancer: the reset right of %q %s", name, what))
 }
 
 // alertRights tells the owner when it is time to use a reset right: when the account is nearly full
@@ -308,7 +308,7 @@ func (e *Engine) alertRights(now time.Time) {
 	})
 	for _, p := range todo {
 		if err := notifier.Notify(p.title, p.text); err != nil {
-			e.host.Log("warn", "cpa-balancer: reset right alert not sent: "+err.Error())
+			e.log("warn", "cpa-balancer: reset right alert not sent: "+err.Error())
 			continue
 		}
 		e.locked(func() {

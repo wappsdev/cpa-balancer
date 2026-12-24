@@ -282,7 +282,7 @@ func (e *Engine) rebalance(apply bool, loads map[string]int64, ok bool, paces ma
 		}
 		if moved > 0 {
 			e.dirty = true
-			e.host.Log("info", fmt.Sprintf("cpa-balancer: rebalanced: %d of %d projects moved", moved, len(res.Plan)))
+			e.log("info", fmt.Sprintf("cpa-balancer: rebalanced: %d of %d projects moved", moved, len(res.Plan)))
 		}
 	}
 	return res, moved

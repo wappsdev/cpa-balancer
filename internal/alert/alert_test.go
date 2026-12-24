@@ -62,7 +62,7 @@ func TestFromEnvIsOffWithoutAURLAndSaysSoOnce(t *testing.T) {
 }
 
 func TestFromEnvBuildsDiscordFromTheWebhookVariable(t *testing.T) {
-	env := map[string]string{DiscordEnv: "https://discord.example/hook"}
+	env := map[string]string{DiscordEnv: "https://discord.com/hook"}
 	if _, ok := FromEnv(func(k string) string { return env[k] }, "", func(string, string) {}).(*Discord); !ok {
 		t.Fatal("want the Discord channel")
 	}
@@ -103,7 +103,7 @@ func writeWebhookFile(t *testing.T, content string, mode os.FileMode) string {
 }
 
 func TestFromEnvReadsAPrivateFileWhenTheVariableIsUnset(t *testing.T) {
-	home := writeWebhookFile(t, "https://discord.example/api/webhooks/1/abc\n", 0o600)
+	home := writeWebhookFile(t, "https://discord.com/api/webhooks/1/abc\n", 0o600)
 	if _, ok := FromEnv(func(string) string { return "" }, home, func(string, string) {}).(*Discord); !ok {
 		t.Fatal("a 0600 file with a URL should turn alerts on")
 	}
@@ -111,14 +111,14 @@ func TestFromEnvReadsAPrivateFileWhenTheVariableIsUnset(t *testing.T) {
 
 func TestFromEnvPrefersTheVariableOverTheFile(t *testing.T) {
 	home := writeWebhookFile(t, "not a url", 0o600)
-	env := map[string]string{DiscordEnv: "https://discord.example/api/webhooks/2/def"}
+	env := map[string]string{DiscordEnv: "https://discord.com/api/webhooks/2/def"}
 	if _, ok := FromEnv(func(k string) string { return env[k] }, home, func(string, string) {}).(*Discord); !ok {
 		t.Fatal("the variable should win over the file")
 	}
 }
 
 func TestFromEnvRefusesAFileOthersCanRead(t *testing.T) {
-	home := writeWebhookFile(t, "https://discord.example/api/webhooks/3/secretpart\n", 0o644)
+	home := writeWebhookFile(t, "https://discord.com/api/webhooks/3/secretpart\n", 0o644)
 	var logs []string
 	n := FromEnv(func(string) string { return "" }, home, func(level, msg string) { logs = append(logs, msg) })
 	if n != nil {
@@ -133,7 +133,7 @@ func TestFromEnvRefusesAFileOthersCanRead(t *testing.T) {
 func TestFromEnvRefusesASymlinkedFile(t *testing.T) {
 	home := t.TempDir()
 	target := filepath.Join(home, "elsewhere")
-	if err := os.WriteFile(target, []byte("https://discord.example/api/webhooks/4/x"), 0o600); err != nil {
+	if err := os.WriteFile(target, []byte("https://discord.com/api/webhooks/4/x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(home, DiscordFile)
