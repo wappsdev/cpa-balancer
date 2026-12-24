@@ -40,6 +40,7 @@ func linked(t *testing.T, repo, dir string) {
 	gitdir := filepath.Join(repo, ".git", "worktrees", filepath.Base(dir))
 	write(t, filepath.Join(gitdir, "commondir"), "../..\n")
 	write(t, filepath.Join(dir, ".git"), "gitdir: "+gitdir+"\n")
+	write(t, filepath.Join(gitdir, "gitdir"), filepath.Join(dir, ".git")+"\n")
 }
 
 func newGitTree(t *testing.T) gitTree {

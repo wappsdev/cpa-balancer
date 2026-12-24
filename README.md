@@ -493,8 +493,11 @@ buckets, in `apply` mode and not paused; `shadow` and paused hand every pick to 
   (bounded work, cached for 10 minutes; a re-check that finds nothing keeps the earlier answer). There
   it reads `.git` and nothing else: a directory means a main repository; a file `gitdir: <path>` that
   names `<common>/worktrees/<name>` means a linked worktree, and the main repository is the directory
-  that holds the common git directory (`<gitdir>/commondir` says where it is, `../..` by default). It
-  never runs git. A submodule, a folder it cannot find, and a subdirectory of a repository stay
+  that holds the common git directory. The repository must name the folder back
+  (`<gitdir>/gitdir` is the path of that `.git` file, and `<gitdir>/commondir`, when present, is
+  `<common>`), so a folder cannot claim another repository's worktree; a worktree moved by hand
+  joins again after `git worktree repair`. Only regular files are read, without blocking. It never
+  runs git. A submodule, a folder it cannot find, and a subdirectory of a repository stay
   projects of their own. Homes, folder pins, balancing and a rebalance use the main repository's
   folder as the project, so a folder pin on it holds for its worktrees; a folder pin on a worktree's
   own folder holds for that worktree alone. Keys stay the folder names Claude Code made. A home stored

@@ -61,7 +61,10 @@ func (tr *tree) worktree(repo string, at ...string) string {
 	if err := os.WriteFile(filepath.Join(gitdir, "commondir"), []byte("../..\n"), 0o600); err != nil {
 		tr.t.Fatal(err)
 	}
-	tr.file("gitdir: "+gitdir+"\n", append(append([]string{}, at...), ".git")...)
+	link := tr.file("gitdir: "+gitdir+"\n", append(append([]string{}, at...), ".git")...)
+	if err := os.WriteFile(filepath.Join(gitdir, "gitdir"), []byte(link+"\n"), 0o600); err != nil {
+		tr.t.Fatal(err)
+	}
 	return dir
 }
 
@@ -155,6 +158,7 @@ func TestAWorktreeWithoutACommondirFileAndWithARelativeGitdir(t *testing.T) {
 	repo := tr.repo("shop")
 	tr.dir("shop", ".git", "worktrees", "x")
 	tr.file("gitdir: ../../shop/.git/worktrees/x\n\n", "linked", "x", ".git")
+	tr.file("../../../../linked/x/.git\n", "shop", ".git", "worktrees", "x", "gitdir")
 	key := EncodePath(tr.path("linked", "x"))
 	if got := NewRepos(time.Now).Of(key); got.Project != EncodePath(repo) || !got.Worktree {
 		t.Fatalf("%+v", got)

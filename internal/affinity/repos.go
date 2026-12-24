@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -198,7 +199,8 @@ func walk(dir, rest string, depth int, budget *int) (string, bool) {
 
 // listDir is the names in a directory that may be a directory (a regular file cannot be).
 func listDir(dir string) []string {
-	f, err := os.Open(dir)
+	// a directory only, and without blocking: a name on the way may be a FIFO
+	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return nil
 	}
@@ -215,16 +217,13 @@ func listDir(dir string) []string {
 
 // mainRepository reads dir's `.git`. A directory there means dir is a main repository (linked is
 // false). A file is a linked worktree when it names a git directory `<common>/worktrees/<name>`
-// that exists; the main repository is then the directory that holds the common git directory
-// (`<gitdir>/commondir` says where it is, and `../..` of the git directory is the default). Any
-// other `.git` file, such as a submodule's, leaves dir its own repository.
+// that names it back (`<gitdir>/gitdir` is the path of this very file); the main repository is then
+// the directory that holds the common git directory. Without the answer from the repository any
+// folder could claim another's worktree, and with it that project's pin. Any other `.git` file, such
+// as a submodule's, leaves dir its own repository.
 func mainRepository(dir string) (main string, linked bool) {
-	dotGit := filepath.Join(dir, ".git")
-	info, err := os.Stat(dotGit)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", false
-	}
-	line, _, _ := strings.Cut(readSmall(dotGit), "\n")
+	dotGit, info := readSmall(filepath.Join(dir, ".git"), syscall.O_NOFOLLOW)
+	line, _, _ := strings.Cut(dotGit, "\n")
 	rest, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
 	if !ok {
 		return "", false
@@ -233,17 +232,31 @@ func mainRepository(dir string) (main string, linked bool) {
 	if gitdir == "" || filepath.Base(filepath.Dir(gitdir)) != "worktrees" {
 		return "", false
 	}
-	if info, err := os.Stat(gitdir); err != nil || !info.IsDir() {
+	// compared as files, not as text: git records real paths, and a folder may be reached by a link
+	back, _ := readSmall(filepath.Join(gitdir, "gitdir"), 0)
+	if !sameFile(absFrom(gitdir, strings.TrimSpace(back)), info) {
 		return "", false
 	}
+	// commondir, where git says the common directory is, must be the one that holds worktrees/<name>
 	common := filepath.Dir(filepath.Dir(gitdir))
-	if c := strings.TrimSpace(readSmall(filepath.Join(gitdir, "commondir"))); c != "" {
-		common = absFrom(gitdir, c)
+	if c, _ := readSmall(filepath.Join(gitdir, "commondir"), 0); strings.TrimSpace(c) != "" {
+		if held, err := os.Stat(common); err != nil || !sameFile(absFrom(gitdir, strings.TrimSpace(c)), held) {
+			return "", false
+		}
 	}
 	if filepath.Base(common) == ".git" {
 		return filepath.Dir(common), true
 	}
 	return common, true // a bare repository is its own main folder
+}
+
+// sameFile reports whether path is the file info describes.
+func sameFile(path string, info os.FileInfo) bool {
+	if path == "" {
+		return false
+	}
+	other, err := os.Stat(path)
+	return err == nil && os.SameFile(other, info)
 }
 
 // absFrom is path as an absolute, clean path; a relative one is relative to base. "" for no path.
@@ -257,13 +270,19 @@ func absFrom(base, path string) string {
 	return filepath.Clean(path)
 }
 
-// readSmall is the first maxGitFile bytes of a file; "" when it cannot be read.
-func readSmall(path string) string {
-	f, err := os.Open(path)
+// readSmall is the first maxGitFile bytes of a regular file and what the file is; "" and nil when
+// there is none to read. The folder is one a client may have named: the open must not block, as that
+// of a FIFO does until somebody writes, and what is read is what was checked.
+func readSmall(path string, flags int) (string, os.FileInfo) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|flags, 0)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return "", nil
+	}
 	data, _ := io.ReadAll(io.LimitReader(f, maxGitFile))
-	return string(data)
+	return string(data), info
 }
