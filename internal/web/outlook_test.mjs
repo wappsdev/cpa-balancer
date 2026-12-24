@@ -23,9 +23,9 @@ const tight = outlookView({ percent: 50, verdict: 'tight', lasts: 1.14, pace })
 check('tight chip', tight.chip.text === 'Tight' && tight.lines[0].includes('up to 114%'))
 
 const out = outlookView({ percent: 60, verdict: 'out', lasts: 0.86, runs_out:'2026-11-10T22:00:00Z', pace,
-  dry: { seconds: 7.2 * 3600, refill: 'gmail', at: '2026-11-11T07:00:00Z', next: { lasts: false, seconds: 54000 } } })
+  dry: { seconds: 7.2 * 3600, refill: 'south', at: '2026-11-11T07:00:00Z', next: { lasts: false, seconds: 54000 } } })
 check('out chip', out.chip.tone === 'bad')
-check('out slower', out.lines[0].includes('stays out 7h 12m until gmail resets') && out.lines[0].includes('Work about 14% slower'))
+check('out slower', out.lines[0].includes('stays out 7h 12m until south resets') && out.lines[0].includes('Work about 14% slower'))
 check('out next', out.lines[1] === 'After that refill the room runs out again, for 15h 0m.')
 check('refill lasts', outlookView({ percent: 1, verdict: 'out', lasts: 0.5, runs_out:'2026-11-10T22:00:00Z', dry: { seconds: 60, refill: 'x', at: '2026-11-11T07:00:00Z', next: { lasts: true } } }).lines[1] === 'The refill after that lasts at this pace.')
 check('unknown', outlookView({ percent: 0, verdict: 'unknown' }).lines[0].startsWith('Not enough use'))

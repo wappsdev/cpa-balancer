@@ -524,8 +524,8 @@ function planCellHtml(plan = { five: null, week: null, elsewhere: 0 }, m = null)
 }
 
 // What a row used of each account, in both windows, as a compact line under the row's name:
-// "wapps 5h ~2.1% · 7d ~3.4% · gmail 7d ~0.6%". An open row adds the tokens (on the meter's basis)
-// of each window: "wapps 5h 18k tok ~2.1% · …". The percent is of that account's own limit window
+// "north 5h ~2.1% · 7d ~3.4% · south 7d ~0.6%". An open row adds the tokens (on the meter's basis)
+// of each window: "north 5h 18k tok ~2.1% · …". The percent is of that account's own limit window
 // ("—": the account has no factor yet). `uses` is the status's by-account map; an account that
 // served nothing in either window has no entry. Account names are escaped. Pure, so it is tested.
 function accountUseHtml(uses, name, open = false) {

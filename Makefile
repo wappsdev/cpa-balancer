@@ -28,11 +28,11 @@ proof:
 	tools/sdkproof/run.sh
 
 build:
-	go build -buildmode=c-shared -o dist/cpa-balancer.dylib ./cmd/cpa-balancer
+	go build -trimpath -buildmode=c-shared -o dist/cpa-balancer.dylib ./cmd/cpa-balancer
 	rm -f dist/cpa-balancer.h
 
 build-import:
-	go build -o dist/cpa-balancer-import ./cmd/cpa-balancer-import
+	go build -trimpath -o dist/cpa-balancer-import ./cmd/cpa-balancer-import
 
 # CPA loads the library at startup; restart it after installing.
 install: build

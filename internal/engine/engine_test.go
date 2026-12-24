@@ -545,9 +545,9 @@ func TestAWeightSavedBeforeIsTakenFromThePlanName(t *testing.T) {
 
 func TestStatusNamesEachAccount(t *testing.T) {
 	cfg := testConfig(t)
-	cfg.Accounts[1].Label = "personal"
+	cfg.Accounts[1].Label = "spare"
 	v := New(cfg, newHost(), (&clock{t0}).now, nil).Status()
-	if v.Accounts[0].Name != "claude-w" || v.Accounts[1].Name != "personal" {
+	if v.Accounts[0].Name != "claude-w" || v.Accounts[1].Name != "spare" {
 		t.Fatalf("names %q %q", v.Accounts[0].Name, v.Accounts[1].Name)
 	}
 }

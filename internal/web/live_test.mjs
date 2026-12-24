@@ -10,7 +10,7 @@ const { liveProjectsHtml, weekPointsText } = load({
 
 const fails = []
 const check = (name, ok) => { if (!ok) fails.push(name) }
-const name = k => ({ 'w.json': 'wapps', 'g.json': 'gmail' }[k] || k)
+const name = k => ({ 'w.json': 'north', 'g.json': 'south' }[k] || k)
 const aff = { names: { '-work-alpha': 'alpha', '-work-<b>x</b>': '<b>x</b>"' } }
 
 check('a weekly figure has one decimal and the sign for about', weekPointsText(3.24) === '≈3.2% of the week' && weekPointsText(12) === '≈12.0% of the week')
@@ -27,9 +27,9 @@ const rows = [
 const html = liveProjectsHtml(rows, name, aff)
 check('each project is one row, with its short name and its full folder in the title', html.includes('alpha</span>') && html.includes('title="-work-alpha"') && (html.match(/<tr/g) || []).length === 3)
 check('the worktrees are listed under the project', html.includes('feature-a, feature-b'))
-check('the current account is shown by its name, with the other accounts of that slot', /Now on[\s\S]*gmail/.test(html) && html.includes('also wapps'))
-check('each account shows requests, the weekly figure, or a dash with its tokens when it has none', html.includes('wapps</span> ≈20.0% of the week · 5 req') && html.includes('gmail</span> — · 2 req · 3.0M tok'))
-check('the account with the larger figure comes first', html.indexOf('wapps</span> ≈20.0%') < html.indexOf('gmail</span> —'))
+check('the current account is shown by its name, with the other accounts of that slot', /Now on[\s\S]*south/.test(html) && html.includes('also north'))
+check('each account shows requests, the weekly figure, or a dash with its tokens when it has none', html.includes('north</span> ≈20.0% of the week · 5 req') && html.includes('south</span> — · 2 req · 3.0M tok'))
+check('the account with the larger figure comes first', html.indexOf('north</span> ≈20.0%') < html.indexOf('south</span> —'))
 check('the total adds the known figures and a partial one says so', html.includes('≈20.0% of the week+') && html.includes('some accounts cannot be priced'))
 check('a complete total has no plus', html.includes('<0.1% of the week</td>'))
 check('a project that cannot be priced at all shows a dash as its total', liveProjectsHtml([{ project: 'p', current: 'g.json', accounts: { 'g.json': { requests: 1, weighted_tokens: 5, weekly_points: null } }, weekly_points: 0, partial: true }], name, {}).includes('>—</td>'))

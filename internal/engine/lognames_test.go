@@ -16,7 +16,7 @@ import (
 func TestTheLogNamesAccountsNotAuthFiles(t *testing.T) {
 	const first, second, gone = "claude-0a-first@example.com.json", "claude-0b-second@example.com.json", "claude-0c-gone@example.com.json"
 	cfg := testConfig(t)
-	cfg.Accounts = []config.Account{{AuthFile: first}, {AuthFile: second, Label: "work"}}
+	cfg.Accounts = []config.Account{{AuthFile: first}, {AuthFile: second, Label: "desk"}}
 	h := newHost()
 	h.files = []pluginapi.HostAuthFileEntry{{ID: first, AuthIndex: "idx-w", Provider: "claude"}, {ID: second, AuthIndex: "idx-g", Provider: "claude"}}
 	// a probe that fails, an anchor that fails, a plan that cannot be read
@@ -35,7 +35,7 @@ func TestTheLogNamesAccountsNotAuthFiles(t *testing.T) {
 			t.Errorf("the log holds %q:\n%s", secret, all)
 		}
 	}
-	for _, name := range []string{"first", "work", "probe", "anchor", "plan of"} {
+	for _, name := range []string{"first", "desk", "probe", "anchor", "plan of"} {
 		if !strings.Contains(all, name) {
 			t.Errorf("the log lost %q:\n%s", name, all)
 		}

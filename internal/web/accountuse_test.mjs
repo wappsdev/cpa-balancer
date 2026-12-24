@@ -14,17 +14,17 @@ const { accountUseHtml, accountProjectsHtml, sessionsView, projectGroups, groupR
 
 const fails = []
 const check = (name, ok) => { if (!ok) fails.push(name) }
-const name = k => ({ 'w.json': 'wapps', 'g.json': 'gmail' }[k] || k)
+const name = k => ({ 'w.json': 'north', 'g.json': 'south' }[k] || k)
 
 const uses = {
   'g.json': { tokens5h: 0, tokens7d: 4000, share5h: null, share7d: 0.6 },
   'w.json': { tokens5h: 18000, tokens7d: 40000, share5h: 2.1, share7d: 3.4 },
 }
 const closed = accountUseHtml(uses, name)
-check('a closed row shows the account names with the percent of each window', closed.includes('wapps</span> 5h ~2.1% · 7d ~3.4%') && closed.includes('gmail</span> 7d ~0.6%'))
+check('a closed row shows the account names with the percent of each window', closed.includes('north</span> 5h ~2.1% · 7d ~3.4%') && closed.includes('south</span> 7d ~0.6%'))
 check('a closed row shows no tokens', !closed.includes(' tok'))
-check('the account that served most in the 7 days comes first', closed.indexOf('wapps') < closed.indexOf('gmail'))
-check('a window the account served nothing in is left out', !closed.includes('gmail</span> 5h'))
+check('the account that served most in the 7 days comes first', closed.indexOf('north') < closed.indexOf('south'))
+check('a window the account served nothing in is left out', !closed.includes('south</span> 5h'))
 const open = accountUseHtml(uses, name, true)
 check('an open row adds the tokens of each window', open.includes('5h 18.0k tok ~2.1% · 7d 40.0k tok ~3.4%') && open.includes('7d 4.0k tok ~0.6%'))
 check('a row that used no account has no line', accountUseHtml({}, name) === '' && accountUseHtml(undefined, name) === '' && accountUseHtml({ 'w.json': { tokens5h: 0, tokens7d: 0 } }, name) === '')
@@ -65,7 +65,7 @@ const groups = projectGroups(v, wtAff, 'week')
 check('a project and its worktree carry the balancer\'s split by account', groups[0].accounts['w.json'].tokens7d === 100 && groups[0].trees[0].accounts['w.json'].tokens7d === 100)
 const ids = new Set()
 const collapsed = groupRowsHtml(groups, ids, wtAff, name, [])
-check('a collapsed project row shows the names with the percent only', collapsed.includes('wapps</span> 5h ~1.5% · 7d ~1.5%') && !collapsed.includes('tok ~'))
+check('a collapsed project row shows the names with the percent only', collapsed.includes('north</span> 5h ~1.5% · 7d ~1.5%') && !collapsed.includes('tok ~'))
 const everything = groupRowsHtml(groups, new Set(['p:-work-shop', 'w:-work-shop-work-feat']), wtAff, name, [])
 check('an open project, worktree and session show the tokens too', (everything.match(/5h 100 tok ~1\.5%/g) || []).length === 3)
 

@@ -3,7 +3,7 @@
 // the way the Management Center stores it, and reports page errors, console errors, failed
 // requests and whether the loading text went away. Reads only; prints no key.
 //   CPA_KEY=... node tools/page-check.mjs http://127.0.0.1:8317
-// Run from a directory where @playwright/test resolves (e.g. the wapps-platform repo root).
+// Run from a directory where @playwright/test resolves (one that has it installed).
 import { chromium } from "@playwright/test";
 
 const base = process.argv[2] ?? "http://127.0.0.1:8317";
