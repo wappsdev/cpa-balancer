@@ -248,7 +248,7 @@ func (e *Engine) place(b quota.Bucket, id, root, folder, project string, candida
 				offered = append(offered, a.AuthFile)
 			}
 		}
-		if account := e.best(e.fillFirst(offered, now), b, now); account != "" {
+		if account := e.best(e.fillFirst(offered, project, now), b, now); account != "" {
 			return use(account, fallback)
 		}
 	}
@@ -289,7 +289,7 @@ func (e *Engine) place(b quota.Bucket, id, root, folder, project string, candida
 		}
 	}
 	if e.cfg.Fill.Enabled { // a detour too spends the room that is lost first
-		if account := e.best(e.fillFirst(others, now), b, now); account != "" {
+		if account := e.best(e.fillFirst(others, project, now), b, now); account != "" {
 			return use(account, fallback)
 		}
 	}

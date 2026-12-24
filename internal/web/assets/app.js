@@ -125,10 +125,7 @@ function renderStatus(v) {
     : choice("Main bucket", v.decision.main, v.decision.main_order) + choice("Fable bucket", v.decision.fable, v.decision.fable_order);
 
   $("fable-warnings").innerHTML = fableWarningsHtml(v.fable_warnings);
-  // left alone while the owner is entering a reset right: a refresh must not empty the field
-  if (!document.activeElement?.closest("[data-right-until]") && ![...document.querySelectorAll("[data-right-until]")].some(i => i.value)) {
-    $("accounts").innerHTML = (v.accounts || []).map(a => accountCard(a, v)).join("");
-  }
+  redrawKeeping($("accounts"), (v.accounts || []).map(a => accountCard(a, v)).join(""));
   $("live-projects").innerHTML = liveProjectsHtml(v.live_projects, short, v.affinity);
   $("waste").innerHTML = wasteHtml(v.accounts, short);
   $("extra-models-head").hidden = $("extra-models").hidden = !v.extra_models?.length;
@@ -153,6 +150,21 @@ function rightHtml(a) {
        <button type="button" class="button" data-right-remove="${file}">Remove</button>`
     : `<label>Reset right until <input type="datetime-local" class="right-until" data-right-until="${file}"></label>
        <button type="button" class="button" data-right-save="${file}">Save</button>`;
+}
+
+// Redraws the account cards without losing a reset right that is being entered: the field gets its
+// value and its focus back. A date that is only partly typed has no value a page can read, so the
+// field itself is put back, not a copy.
+function redrawKeeping(box, html) {
+  const kept = new Map([...box.querySelectorAll("[data-right-until]")].map(i => [i.dataset.rightUntil, i]));
+  const focused = document.activeElement;
+  box.innerHTML = html;
+  for (const field of box.querySelectorAll("[data-right-until]")) {
+    const before = kept.get(field.dataset.rightUntil);
+    if (!before) continue;
+    field.replaceWith(before);
+    if (before === focused) before.focus();
+  }
 }
 
 function accountCard(a, v) {

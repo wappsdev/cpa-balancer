@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"time"
 
 	"github.com/wappsdev/cpa-balancer/internal/policy"
@@ -32,10 +33,14 @@ type started struct {
 // fillFirst is the part of usable that fill prefers: the accounts whose week is lost first (see due),
 // among those with a real reading (an estimate made after a reset is not one) and at least
 // fill.min_room of room under their cap. Only a usable account has a fresh reading, so an account
-// with an unknown one is never in it. Empty when none qualifies: then the balancing rule decides.
+// with an unknown one is never in it. An account whose 5-hour limit is too small for the project's
+// work is left out while another can take it. Empty when none qualifies: then the balancing rule decides.
 // Callers hold e.mu.
-func (e *Engine) fillFirst(usable []string, now time.Time) []string {
+func (e *Engine) fillFirst(usable []string, project string, now time.Time) []string {
 	var first time.Time
+	if fits := slices.DeleteFunc(slices.Clone(usable), func(a string) bool { return !e.carries(a, project) }); len(fits) > 0 {
+		usable = fits
+	}
 	dues := map[string]time.Time{}
 	for _, a := range usable {
 		r, ok := e.snaps[a].Readings[quota.Main]
@@ -132,7 +137,7 @@ func (e *Engine) newSession(root, project string, offered map[string]bool, now t
 		return h.Account, nil
 	}
 	usable := e.usableAccounts(offered, now)
-	first := e.fillFirst(usable, now)
+	first := e.fillFirst(usable, project, now)
 	byFill := len(first) > 0
 	if !byFill {
 		first = usable // no account has fill's room: the balancing rule places the project

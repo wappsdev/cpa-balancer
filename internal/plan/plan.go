@@ -16,6 +16,10 @@ const (
 	// Early is the spare time an account keeps: one that needs all but Early of the time it has
 	// left is started now, and running sessions move to it at once.
 	Early = 24 * time.Hour
+	// Leave is the spare time from which a 5-hour account that was started is left again. Work goes
+	// faster than the limit's average until the limit is reached, so the spare time grows for a
+	// while; without this margin the projects would go back and forth.
+	Leave = 48 * time.Hour
 	// Active is the pace, in Pro points an hour, from which a project counts as load. A project
 	// under it has no prompt cache worth keeping an account for.
 	Active = 0.5
@@ -26,6 +30,9 @@ const (
 	// and what it lets through, so that a small change of pace moves nothing.
 	enough  = 0.7
 	tooMuch = 1.1
+	// One project alone may be this many times faster than the limit: at the limit it works
+	// elsewhere for the rest of the window, which costs less than losing the account's week.
+	alone = 2.0
 )
 
 // Account is what the plan knows of an account.
@@ -46,6 +53,8 @@ type Project struct {
 	Home   string  // the account it is on; "" for none
 	Pace   float64 // Pro points an hour
 	Pinned bool    // the owner placed it: it stays, and counts as load
+
+	shed bool // taken off an account it overloaded
 }
 
 // Place is where a project goes. Now: its running sessions move at once, at the cost of their
@@ -98,14 +107,19 @@ func Assign(accounts []Account, projects []Project, minRoom float64, now time.Ti
 
 	steadyFirst := time.Time{} // when the first account without a 5-hour limit is lost
 	for _, a := range accounts {
-		if a.PerHour == 0 && p.takes(a) {
+		if a.PerHour == 0 && a.Room >= minRoom { // a cooldown passes: it does not change the order
 			steadyFirst = a.Due
 			break
 		}
 	}
 	for _, a := range accounts {
-		if a.PerHour > 0 && a.Room > 0 && (p.spare(a, a.PerHour*a.Size) < Early || (!steadyFirst.IsZero() && a.Due.Before(steadyFirst))) {
-			active = p.fill(a, active)
+		if a.PerHour == 0 || a.Room <= 0 {
+			continue
+		}
+		started := slices.ContainsFunc(active, func(x Project) bool { return x.Home == a.Key })
+		spare := p.spare(a, a.PerHour*a.Size)
+		if spare < Early || (started && spare < Leave) || (!steadyFirst.IsZero() && a.Due.Before(steadyFirst)) {
+			active = p.fill(a, accounts, active)
 		}
 	}
 	p.rest(accounts, active, idle)
@@ -117,7 +131,7 @@ func (p *planner) takes(a Account) bool { return a.Open && a.Room >= p.minRoom }
 
 // fill gives an account with a 5-hour limit the work it needs, its own projects first, and returns
 // the projects left.
-func (p *planner) fill(a Account, active []Project) (left []Project) {
+func (p *planner) fill(a Account, accounts []Account, active []Project) (left []Project) {
 	most := a.PerHour * a.Size
 	need := most
 	if h := a.Due.Sub(p.now).Hours(); h > 0 {
@@ -133,12 +147,13 @@ func (p *planner) fill(a Account, active []Project) (left []Project) {
 			others = append(others, x)
 		}
 	}
-	// more than the limit lets through: the smallest go, until the rest fits
+	// more than the limit lets through: the smallest go, until the rest fits or one is left
 	if total > most*tooMuch {
-		for len(own) > 0 && total > most {
+		for len(own) > 0 && total > most && !(len(own) == 1 && total <= most*alone) {
 			last := own[len(own)-1]
-			own, others = own[:len(own)-1], append(others, last)
 			total -= last.Pace
+			last.shed = true
+			own, others = own[:len(own)-1], append(others, last)
 		}
 	}
 	for _, x := range own {
@@ -148,13 +163,40 @@ func (p *planner) fill(a Account, active []Project) (left []Project) {
 		return byPace(others)
 	}
 	for _, x := range byPace(others) {
-		if p.load[a.Key] < need && p.load[a.Key]+x.Pace <= most {
+		if p.load[a.Key] < need && p.load[a.Key]+x.Pace <= most && p.canSpare(x, accounts, active) {
 			p.put(x, a, true)
 		} else {
 			left = append(left, x)
 		}
 	}
+	// nothing fits: the slowest project that is too fast, rather than nothing
+	if p.load[a.Key] == 0 {
+		for i := len(left) - 1; i >= 0; i-- {
+			if x := left[i]; x.Pace > most && x.Pace <= most*alone && p.canSpare(x, accounts, active) {
+				p.put(x, a, true)
+				return append(left[:i:i], left[i+1:]...)
+			}
+		}
+	}
 	return left
+}
+
+// canSpare reports whether the account a project is on can be spent without it: the other projects
+// on it are fast enough for the time it has left.
+func (p *planner) canSpare(x Project, accounts []Account, active []Project) bool {
+	for _, h := range accounts {
+		if h.Key != x.Home || h.PerHour > 0 || h.Room <= 0 || p.spare(h, 0) > Leave {
+			continue
+		}
+		others := 0.0
+		for _, y := range active {
+			if y.Home == h.Key && y.Key != x.Key && p.out[y.Key].Account == "" {
+				others += y.Pace
+			}
+		}
+		return p.spare(h, x.Pace+others) < 0 || (others > 0 && p.spare(h, others) >= 0)
+	}
+	return true
 }
 
 func byPace(xs []Project) []Project {
@@ -183,20 +225,21 @@ func (p *planner) rest(accounts []Account, active, idle []Project) {
 	now := steady && p.spare(first, pace) < Early
 	for i, x := range append(slices.Clone(active), idle...) {
 		home, homed := at[x.Home]
+		// A home lost no later keeps the project, with little room left too. One that cannot take a
+		// request for a moment keeps it as well: the request takes a detour.
+		if homed && home.Room > 0 && home.PerHour == 0 && (!steady || home.Due.Sub(first.Due) < SameDue) {
+			p.put(x, home, false)
+			continue
+		}
 		if !steady {
 			if a, ok := p.fits(accounts, x); ok {
-				p.put(x, a, false)
+				p.put(x, a, x.shed)
 			} else if homed {
 				p.put(x, home, false)
 			}
 			continue
 		}
-		// a home that cannot take a request for a moment keeps the project: the request takes a detour
-		if homed && home.Room > 0 && home.PerHour == 0 && home.Due.Sub(first.Due) < SameDue {
-			p.put(x, home, false)
-			continue
-		}
-		p.put(x, first, now && i < len(active))
+		p.put(x, first, (now || x.shed) && i < len(active))
 	}
 }
 
@@ -205,6 +248,9 @@ func (p *planner) rest(accounts []Account, active, idle []Project) {
 func (p *planner) fits(accounts []Account, x Project) (best Account, ok bool) {
 	full := func(a Account) float64 { return (p.load[a.Key] + x.Pace) / (a.PerHour * a.Size) }
 	for _, a := range accounts {
+		if a.PerHour == 0 {
+			continue // without room, or it would have been first
+		}
 		if p.takes(a) && full(a) <= 1 || a.Key == x.Home && a.Open && a.Room > 0 && full(a) <= tooMuch {
 			return a, true
 		}

@@ -64,6 +64,7 @@ type Engine struct {
 	loads       map[string]int64       // each project's tokens over the last 7 days, read by Tick; placement weighs the homes by it
 	loadsAt     time.Time
 	plannedAt   time.Time          // when the projects were last planned (see assign.go)
+	paces       map[string]float64 // each project's pace at the last plan, in Pro points an hour
 	shares      map[string]float64 // what a full 5-hour window holds of each account's week, measured
 	sharesAt    time.Time
 }
@@ -248,6 +249,7 @@ func (e *Engine) Tick() {
 		e.mu.Lock()
 		e.recompute(now)
 		e.mu.Unlock()
+		e.alertRights(now)
 		e.save()
 		return
 	}

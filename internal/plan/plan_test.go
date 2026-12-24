@@ -159,6 +159,30 @@ func TestACooldownIsADetourNotAMove(t *testing.T) {
 	check(t, got, split("w", "g"))
 }
 
+func TestACooldownDoesNotStartAFiveHourAccount(t *testing.T) {
+	got := Assign([]Account{shut(ultra("w", 30, 20, 0)), ultra("x", 12, 90, 5.6), ultra("g", 10, 120, 0)}, day(split("w", "w")), minRoom, now)
+	check(t, got, split("w", "w"))
+}
+
+func TestTheLastRoomOfAnAccountIsSpent(t *testing.T) {
+	// w has 8 points left and 8 hours; its one project stays, though x could use it
+	one := []Project{{Key: "big", Home: "w", Pace: 30}}
+	if got := Assign([]Account{ultra("w", 91, 8, 0), ultra("x", 12, 20, 5.6), ultra("g", 10, 100, 0)}, one, minRoom, now); got["big"].Account != "w" {
+		t.Errorf("with another account open: %v", got)
+	}
+	if got := Assign([]Account{ultra("w", 91, 20, 0), ultra("x", 12, 100, 5.6)}, day(split("w", "w")), minRoom, now); got["big"].Account != "w" || got["tiny"].Account != "w" {
+		t.Errorf("with no other account but one with a 5-hour limit: %v", got)
+	}
+}
+
+func TestAProjectTakenOffAnOverloadedAccountMovesAtOnce(t *testing.T) {
+	small := Account{Key: "p", Due: now.Add(20 * time.Hour), Room: 90, Size: 1, PerHour: 5.6, Open: true}
+	got := Assign([]Account{ultra("w", 20, 100, 0), small}, day(split("p", "p")), minRoom, now)
+	if got["big"].Account != "w" || !got["big"].Now {
+		t.Errorf("the small plan cannot carry it: %v", got["big"])
+	}
+}
+
 func TestResetsWithinAMinuteTieAndTheHomeStays(t *testing.T) {
 	a, b := ultra("a", 10, 50, 0), ultra("b", 10, 50, 0)
 	b.Due = b.Due.Add(20 * time.Second)

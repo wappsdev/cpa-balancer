@@ -67,15 +67,16 @@ func TestThePlanRunsAFiveHourAccountBesideTheOneLostFirst(t *testing.T) {
 	if got := w.pickAll(); got != [3]string{W, W, W} {
 		t.Fatalf("before a plan, a session that starts goes where the week is lost first: %v", got)
 	}
-	w.plan(50, 35, 10) // X needs 38 points an hour of its week and lets 56 through
-	w.homes(t, X, W, W)
+	// X needs 38 points an hour of its week and lets 56 through; W needs 47, so the big project stays
+	w.plan(50, 35, 10)
+	w.homes(t, W, X, X)
 	w.clock.t = w.clock.t.Add(time.Minute)
-	if got := w.pickAll(); got != [3]string{X, W, W} {
-		t.Fatalf("the running session moves at once, X cannot catch up later: %v", got)
+	if got := w.pickAll(); got != [3]string{W, X, X} {
+		t.Fatalf("the running sessions move at once, X cannot catch up later: %v", got)
 	}
 	// planned again on the same work, nothing moves
 	w.plan(50, 35, 10)
-	w.homes(t, X, W, W)
+	w.homes(t, W, X, X)
 }
 
 func TestARunningSessionKeepsItsCacheWhileThereIsTime(t *testing.T) {
@@ -110,10 +111,10 @@ func TestASubagentMovesWithItsRunningSession(t *testing.T) {
 	w.use(X, 12, 23, 10)
 	w.pickAll()
 	w.plan(50, 35, 10)
-	if got := w.e.Pick(w.req(Opus, 1, "a1", W, G, X)).AuthID; got != X {
+	if got := w.e.Pick(w.req(Opus, 2, "a1", W, G, X)).AuthID; got != X {
 		t.Fatalf("got %q", got)
 	}
-	if got := w.pick(1); got != X {
+	if got := w.pick(2); got != X {
 		t.Fatalf("got %q", got)
 	}
 }
@@ -364,4 +365,129 @@ func TestTheRebalanceButtonMakesTheSamePlan(t *testing.T) {
 	w.homes(t, W, W, W) // a preview changes nothing
 	w.e.Rebalance(true)
 	w.homes(t, X, W, W)
+}
+
+func TestAFiveHourLimitIsCountedByTheHour(t *testing.T) {
+	w := planWorld(t)
+	w.use(W, 30, 15, 0)
+	w.use(X, 12, 23, 10)
+	w.pickAll()
+	w.plan(150, 60, 57) // one window of X holds 28 points of an Ultra week: 56 Pro points an hour
+	load := 0.0
+	for project, pace := range map[string]float64{"-work-big": 150, "-work-mid": 60, "-work-small": 57} {
+		if w.home(project) == X {
+			load += pace
+		}
+	}
+	if load != 57 {
+		t.Fatalf("X takes the one project nearest its limit, got %v points an hour", load)
+	}
+	// unmeasured, a window is taken for 20 points: 40 an hour
+	w.e.shares = nil
+	if got := w.e.perHour(X); got != 4 {
+		t.Fatalf("got %v", got)
+	}
+	if got := w.e.perHour(W); got != 0 {
+		t.Fatalf("W has no 5-hour limit, got %v", got)
+	}
+}
+
+func TestARunningSessionDoesNotMoveToAnAccountThatCannotTakeIt(t *testing.T) {
+	w := planWorld(t)
+	w.use(W, 30, 15, 0)
+	w.use(G, 45, 140, 0)
+	w.use(X, 12, 23, 10)
+	w.pickAll()
+	w.plan(50, 35, 10)
+	w.use(X, 13, 23, 100) // its 5-hour window has just filled up
+	if got := w.pick(2); got != W || w.reason(sidN(2)) != ReasonRunning {
+		t.Fatalf("the session stays where its cache is, got %q (%s)", got, w.reason(sidN(2)))
+	}
+}
+
+func TestAnEstimateAfterAResetTakesNoProject(t *testing.T) {
+	w := planWorld(t)
+	w.use(W, 60, 100, 0)
+	w.use(G, 40, 120, 0)
+	w.pick(1)
+	w.homes(t, W, "", "")
+	w.clock.t = w.clock.t.Add(101 * time.Hour) // W's week has reset, and no reading has come since
+	w.use(G, 40, 19, 0)
+	w.plan(50, 0, 0)
+	w.homes(t, G, "", "")
+	w.clock.t = w.clock.t.Add(20 * time.Hour) // now G's too: W is still only an estimate
+	w.use(X, 10, 100, 0)
+	w.plan(50, 0, 0)
+	w.homes(t, X, "", "")
+}
+
+func TestAProjectDoesNotStartOnAPlanTooSmallForIt(t *testing.T) {
+	w := planWorld(t)
+	w.stored(X).Plan.Name = "pro"
+	w.use(X, 10, 20, 0) // lost first
+	w.use(W, 30, 60, 0)
+	if got := w.pick(1); got != W {
+		t.Fatalf("a Pro plan's 5-hour limit does not carry a project's work, got %q", got)
+	}
+	w.use(W, 30, 60, 0)
+	w.use(G, 40, 90, 0)
+	w.use(W, 99, 60, 0)
+	if got := w.pick(2); got != G {
+		t.Fatalf("got %q", got)
+	}
+	w.use(G, 99, 90, 0)
+	if got := w.pick(3); got != X {
+		t.Fatalf("it is still better than nothing, got %q", got)
+	}
+}
+
+func TestTheOwnerIsToldAgainInANewWeek(t *testing.T) {
+	w := planWorld(t)
+	n := &fakeNotifier{}
+	w.e.notifier = n
+	until := t0.Add(300 * time.Hour)
+	w.use(G, 98, 10, 0)
+	if err := w.e.SetRight(G, &until); err != nil {
+		t.Fatal(err)
+	}
+	w.e.alertRights(w.clock.now())
+	w.clock.t = w.clock.t.Add(11 * time.Hour)
+	w.use(G, 5, 167, 0)
+	w.use(G, 98, 167, 0)
+	w.e.alertRights(w.clock.now())
+	if len(n.sent) != 2 {
+		t.Fatalf("one notice for each week it filled up in: %q", n.sent)
+	}
+}
+
+// Tick does the periodic work: it plans, measures and tells the owner, while paused only the last.
+func TestATickPlansMeasuresAndTells(t *testing.T) {
+	w := planWorld(t)
+	w.worked(t)
+	n := &fakeNotifier{}
+	w.e.notifier = n
+	w.use(W, 20, 15, 0)
+	w.use(G, 98, 140, 0)
+	w.use(X, 12, 23, 10)
+	until := w.clock.t.Add(20 * time.Hour)
+	if err := w.e.SetRight(G, &until); err != nil {
+		t.Fatal(err)
+	}
+	w.pickAll()
+	w.e.Tick()
+	if w.home("-work-big") != X {
+		t.Fatalf("a tick plans, got %q", w.home("-work-big"))
+	}
+	if w.e.sharesAt.IsZero() {
+		t.Fatal("a tick measures the 5-hour windows")
+	}
+	if len(n.sent) != 1 {
+		t.Fatalf("a tick tells the owner: %q", n.sent)
+	}
+	w.e.st.Account(G).RightAlert = 0
+	w.e.cfg.Paused = true
+	w.e.Tick()
+	if len(n.sent) != 2 {
+		t.Fatalf("also while paused: %q", n.sent)
+	}
 }

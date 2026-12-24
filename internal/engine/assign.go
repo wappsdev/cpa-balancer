@@ -32,8 +32,12 @@ const (
 	rightSoon     = 2 * time.Hour
 	rightLast     = 30 * time.Minute
 	rightWorth    = 10.0 // under this much use a reset gives back too little to tell the owner
-	// usedRight is the fall of the week's use, with no reset due, that shows the right was used.
-	usedRight = 20.0
+	// usedRight is the fall of the week's use, with no reset due, that shows the right was used. A
+	// reading corrects itself by a point at most.
+	usedRight = rightWorth
+	// typicalPace is what a project that starts work is taken for, in Pro points an hour: its pace
+	// of the last 5 hours says little about what comes.
+	typicalPace = 10.0
 	// maxRight is the furthest end of a right the page can set.
 	maxRight = 60 * 24 * time.Hour
 )
@@ -107,7 +111,7 @@ func (e *Engine) refreshHomes(now time.Time) {
 	e.knowHomes()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.plannedAt = now
+	e.plannedAt, e.paces = now, paces
 	e.carryOut(e.assign(paces, now), now)
 }
 
@@ -122,6 +126,26 @@ func (e *Engine) measureShares(now time.Time) {
 	e.mu.Lock()
 	e.shares, e.sharesAt = shares, now
 	e.mu.Unlock()
+}
+
+// perHour is the most of an account's week, in percent, that its 5-hour limit lets through in an
+// hour; 0 without that limit. Callers hold e.mu.
+func (e *Engine) perHour(account string) float64 {
+	if e.st.Account(account).NoFiveHour {
+		return 0
+	}
+	share := e.shares[account]
+	if share <= 0 {
+		share = defaultShare
+	}
+	return share / 5
+}
+
+// carries reports whether an account's 5-hour limit lets the work of a project that starts through.
+// Callers hold e.mu.
+func (e *Engine) carries(account, project string) bool {
+	most := e.perHour(account) * e.size(account)
+	return most == 0 || max(e.paces[project], typicalPace) <= most
 }
 
 // assign is the plan at these paces. Callers hold e.mu.
@@ -139,13 +163,7 @@ func (e *Engine) assign(paces map[string]float64, now time.Time) map[string]plan
 		if standing == policy.Full {
 			x.Room = 0
 		}
-		if !e.st.Account(a.AuthFile).NoFiveHour {
-			share := e.shares[a.AuthFile]
-			if share <= 0 {
-				share = defaultShare
-			}
-			x.PerHour = share / 5
-		}
+		x.PerHour = e.perHour(a.AuthFile)
 		accounts = append(accounts, x)
 	}
 	var projects []plan.Project
@@ -238,6 +256,10 @@ func (e *Engine) noteRight(name string, acc *state.Account, old, cur quota.Readi
 	if acc.ResetRight == nil {
 		return
 	}
+	if old.ResetsAt != nil && !old.ResetsAt.After(now) && acc.RightAlert != 0 {
+		acc.RightAlert = 0 // a new week: the owner is told again when it fills up
+		e.dirty = true
+	}
 	ended := !acc.ResetRight.After(now)
 	used := old.ResetsAt != nil && old.ResetsAt.After(now) && cur.Source != "estimate" && old.Util-cur.Util >= usedRight
 	if !ended && !used {
@@ -259,6 +281,7 @@ func (e *Engine) alertRights(now time.Time) {
 	type pending struct {
 		file, title, text string
 		stage             int
+		until             time.Time
 	}
 	var todo []pending
 	e.mu.RLock()
@@ -279,7 +302,7 @@ func (e *Engine) alertRights(now time.Time) {
 		if stage > acc.RightAlert {
 			name := e.cfg.Names()[a.AuthFile]
 			todo = append(todo, pending{a.AuthFile, "Use the reset right of " + name + " now", fmt.Sprintf("%s has used %.0f%% of its week. Its reset right ends %s (in %s); using it sets the use back to 0.",
-				name, math.Floor(r.Util), acc.ResetRight.Local().Format("Mon 2 Jan 15:04"), leftText(left)), stage})
+				name, math.Floor(r.Util), acc.ResetRight.Local().Format("Mon 2 Jan 15:04"), leftText(left)), stage, *acc.ResetRight})
 		}
 	}
 	e.mu.RUnlock()
@@ -289,8 +312,10 @@ func (e *Engine) alertRights(now time.Time) {
 			continue
 		}
 		e.mu.Lock()
-		e.st.Account(p.file).RightAlert = p.stage
-		e.dirty = true
+		if acc := e.st.Account(p.file); acc.ResetRight != nil && acc.ResetRight.Equal(p.until) { // not changed meanwhile
+			acc.RightAlert = p.stage
+			e.dirty = true
+		}
 		e.mu.Unlock()
 	}
 }
