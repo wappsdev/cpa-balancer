@@ -10,11 +10,12 @@ import (
 	"github.com/wappsdev/cpa-balancer/internal/state"
 )
 
-// Fill spends each account's week before it resets: a session that starts without a pin goes to the
-// usable account whose weekly reset comes first. A running session is not moved by it (that would
+// Fill spends each account's week before it is lost: a session that starts without a pin goes to the
+// usable account whose week is lost first (see due). Every few minutes the plan places all projects
+// again for the work as it goes (see assign.go). A running session is not moved by it (that would
 // cost its prompt cache); it keeps the account it started on until that account is full, or until
 // it has been idle for affinity.move_idle_after: its cache has expired by then, so it is placed
-// again at its next request, as a session that starts.
+// again at its next request, as a session that starts. Only a home the plan marked Now moves it at once.
 
 // week is the length of a weekly window.
 const week = 7 * 24 * time.Hour
@@ -28,42 +29,45 @@ type started struct {
 	at      time.Time // the session's last request
 }
 
-// fillFirst is the part of usable that fill prefers: the accounts whose weekly reset comes first,
+// fillFirst is the part of usable that fill prefers: the accounts whose week is lost first (see due),
 // among those with a real reading (an estimate made after a reset is not one) and at least
 // fill.min_room of room under their cap. Only a usable account has a fresh reading, so an account
 // with an unknown one is never in it. Empty when none qualifies: then the balancing rule decides.
 // Callers hold e.mu.
 func (e *Engine) fillFirst(usable []string, now time.Time) []string {
 	var first time.Time
-	resets := map[string]time.Time{}
+	dues := map[string]time.Time{}
 	for _, a := range usable {
 		r, ok := e.snaps[a].Readings[quota.Main]
 		if !ok || r.ResetsAt == nil || r.Source == "estimate" || e.standing(a, quota.Main, now) != policy.Usable {
 			continue
 		}
-		if why := e.fillWhy(a, now); why == nil || why.Room < e.cfg.Fill.MinRoom {
+		why := e.fillWhy(a, now)
+		if why == nil || why.Room < e.cfg.Fill.MinRoom {
 			continue
 		}
-		resets[a] = *r.ResetsAt
-		if first.IsZero() || r.ResetsAt.Before(first) {
-			first = *r.ResetsAt
+		dues[a] = why.ResetsAt
+		if first.IsZero() || why.ResetsAt.Before(first) {
+			first = why.ResetsAt
 		}
 	}
 	var out []string
 	for _, a := range usable {
-		if at, ok := resets[a]; ok && at.Sub(first) < sameReset {
+		if at, ok := dues[a]; ok && at.Sub(first) < sameReset {
 			out = append(out, a)
 		}
 	}
 	return out
 }
 
-// fillWhy is what fill saw of an account: its weekly reset and its room under the cap, in percent.
+// fillWhy is what fill saw of an account: when its unused room is lost and that room, in percent
+// under its cap; nil without a weekly reading.
 func (e *Engine) fillWhy(account string, now time.Time) *state.Fill {
 	r := e.snaps[account].Readings[quota.Main]
 	for _, a := range e.cfg.Accounts {
 		if a.AuthFile == account && r.ResetsAt != nil {
-			return &state.Fill{ResetsAt: *r.ResetsAt, Room: max(0, policy.Cap(a, *r.ResetsAt, now, e.cfg.Thresholds)-r.Util)}
+			at, right := e.due(account, *r.ResetsAt, now)
+			return &state.Fill{ResetsAt: at, Right: right, Room: max(0, policy.Cap(a, *r.ResetsAt, now, e.cfg.Thresholds)-r.Util)}
 		}
 	}
 	return nil
@@ -88,14 +92,19 @@ func (e *Engine) usableAccounts(offered map[string]bool, now time.Time) []string
 }
 
 // sessionHome is the account of a session of a project without a pin, under fill. A running session
-// keeps the account it started on until that account is full, or until its main session has sent no
-// request for affinity.move_idle_after: then it is placed as a session that starts (see newSession).
+// keeps the account it started on until that account is full, until the plan needs its project's home
+// used now, or until its main session has sent no request for affinity.move_idle_after: then it is placed as a session that starts (see newSession).
 // A subagent only follows its main session, and its request counts as the session's activity. idle
 // is how long the session was idle when that placed it on another account, else 0. "" when there is
 // no account. Callers hold e.mu.
 func (e *Engine) sessionHome(root, project string, main bool, offered map[string]bool, now time.Time) (account string, why *state.Fill, idle time.Duration) {
 	var from string
 	if s, ok := e.starts[root]; ok && e.standing(s.account, quota.Main, now) != policy.Full {
+		if to := e.movesNow(project, s.account, offered, now); to != "" {
+			e.startOn(root, to, now)
+			e.st.TouchHome(project, now)
+			return to, nil, 0
+		}
 		since := now.Sub(s.at)
 		if limit := e.cfg.Affinity.MoveIdle(); !main || limit <= 0 || since <= limit {
 			e.startOn(root, s.account, now)

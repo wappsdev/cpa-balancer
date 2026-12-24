@@ -44,7 +44,8 @@ type AccountView struct {
 	Reopens           map[quota.Bucket]time.Time `json:"reopens,omitempty"`   // when a held account takes work again
 	LastAnchor        time.Time                  `json:"last_anchor,omitzero"`
 	AnchorModel       string                     `json:"anchor_model,omitempty"`
-	Waste             *WasteView                 `json:"waste"` // what was left unused at its last weekly resets
+	Waste             *WasteView                 `json:"waste"`                 // what was left unused at its last weekly resets
+	ResetRight        *time.Time                 `json:"reset_right,omitempty"` // the end of an unused reset right, set on the page
 }
 
 // AccountMeter is what an Ultra account's own meter taught the balancer: the percent of the account's
@@ -178,6 +179,7 @@ func (e *Engine) Status() View {
 				av.AnchorModel = e.cfg.Anchor.FallbackModel
 			}
 		}
+		av.ResetRight = e.st.Account(a.AuthFile).ResetRight
 		av.Waste = wasteView(e.st.Accounts[a.AuthFile], now)
 		v.Accounts = append(v.Accounts, av)
 		// An estimate is a week after its reset that no reading has reached yet: it reads 0.

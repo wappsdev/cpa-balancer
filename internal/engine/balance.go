@@ -3,10 +3,10 @@ package engine
 import (
 	"fmt"
 	"math"
-	"slices"
 	"sort"
 	"time"
 
+	"github.com/wappsdev/cpa-balancer/internal/plan"
 	"github.com/wappsdev/cpa-balancer/internal/policy"
 	"github.com/wappsdev/cpa-balancer/internal/quota"
 )
@@ -150,8 +150,6 @@ type balancer struct {
 	// closed holds the accounts that cannot take a project now (in a detour): they keep a project
 	// they already have, and count in the shares, but pick never moves one onto them.
 	closed map[string]bool
-	// only, when set, holds the accounts pick may choose at all: fill's first resets.
-	only map[string]bool
 }
 
 func (e *Engine) newBalancer(accounts []string, now time.Time) *balancer {
@@ -175,7 +173,7 @@ func (e *Engine) newBalancer(accounts []string, now time.Time) *balancer {
 func (b *balancer) pick(weight, total float64, prefer string) string {
 	best, bestScore := "", 0.0
 	for _, a := range b.accounts {
-		if (b.closed[a] && a != prefer) || (b.only != nil && !b.only[a]) {
+		if b.closed[a] && a != prefer {
 			continue
 		}
 		score := b.share[a] - (b.load[a]+weight)/total
@@ -243,35 +241,36 @@ type PlanAccount struct {
 }
 
 // Rebalance plans, and with apply carries out, a fresh placement of every project that has no
-// folder pin. It starts from nothing, so the plan does not depend on where the projects are now
+// folder pin. Under fill that is the plan the balancer makes by itself every few minutes (see
+// assign.go), made now. Else it is by the balancing rule. It starts from nothing, so the plan does not depend on where the projects are now
 // (running it twice changes nothing the second time), and a project whose account ties keeps it.
 // Accounts that are not full are candidates: a 5-hour cap or a cooldown is a detour, never a
 // reason to empty an account. A project with no candidate stays.
 func (e *Engine) Rebalance(apply bool) RebalanceResult {
 	now := e.now()
 	loads, ok := e.readLoads(now) // reads the disk: before the lock
+	var paces map[string]float64
+	if e.cfg.Fill.Enabled {
+		paces = e.readPaces(now)
+	}
 	e.mu.Lock()
 	if ok {
 		e.loads, e.loadsAt = loads, now
 	}
-	res := e.plan(now)
-	var fillTo []string // the accounts the plan placed by fill
+	var places map[string]plan.Place // under fill, what the balancer would do by itself at its next plan
 	if e.cfg.Fill.Enabled {
-		fillTo = e.fillFirst(e.usableAccounts(nil, now), now)
+		places = e.assign(paces, now)
 	}
+	res := e.plan(places, now)
 	moved := 0
 	if apply {
 		res.Applied = true
+		moved = e.carryOut(places, now)
 		for _, m := range res.Plan {
-			switch {
-			case m.From == m.To:
-				continue
-			case slices.Contains(fillTo, m.To):
-				e.st.PlaceHome(m.Project, m.To, e.fillWhy(m.To, now), now)
-			default:
+			if places == nil && m.From != m.To {
 				e.st.SetHome(m.Project, m.To, now)
+				moved++
 			}
-			moved++
 		}
 		if moved > 0 {
 			e.dirty = true
@@ -285,8 +284,8 @@ func (e *Engine) Rebalance(apply bool) RebalanceResult {
 	return res
 }
 
-// plan is the rebalance; callers hold e.mu.
-func (e *Engine) plan(now time.Time) (res RebalanceResult) {
+// plan is the rebalance: by the balancing rule, or, under fill, as places says. Callers hold e.mu.
+func (e *Engine) plan(places map[string]plan.Place, now time.Time) (res RebalanceResult) {
 	res = RebalanceResult{Plan: []Move{}, Accounts: []PlanAccount{}}
 	// Every account that is not full has a share and keeps its projects, but a project moves only
 	// onto a usable one: a detour account (5-hour cap, cooldown, disabled) would turn every request
@@ -334,21 +333,6 @@ func (e *Engine) plan(now time.Time) (res RebalanceResult) {
 		return res
 	}
 	b.closed = closed
-	if e.cfg.Fill.Enabled {
-		// the same order a session that starts is placed by, so a plan never undoes fill
-		var usable []string
-		for _, a := range candidates {
-			if !closed[a] {
-				usable = append(usable, a)
-			}
-		}
-		if first := e.fillFirst(usable, now); len(first) > 0 { // else the balancing rule, as for a session
-			b.only = map[string]bool{}
-			for _, a := range first {
-				b.only[a] = true
-			}
-		}
-	}
 	var total float64
 	for _, t := range ts {
 		if _, ok := b.share[t.account]; t.pinned && ok {
@@ -361,6 +345,14 @@ func (e *Engine) plan(now time.Time) (res RebalanceResult) {
 	}
 	sort.SliceStable(free, func(i, j int) bool { return free[i].weight > free[j].weight }) // ties stay by name
 	for _, t := range free {
+		if places != nil {
+			to := t.account
+			if at, ok := places[t.project]; ok {
+				to = at.Account
+			}
+			res.Plan = append(res.Plan, Move{t.project, t.account, to})
+			continue
+		}
 		to := b.pick(t.weight, total, t.account)
 		if to == "" { // only accounts that cannot take it, and its own is full
 			to = t.account

@@ -62,6 +62,9 @@ type Engine struct {
 	held        map[string]heldSpell   // each pinned account's current spell at a limit, for affinity.hold_pins; in memory
 	loads       map[string]int64       // each project's tokens over the last 7 days, read by Tick; placement weighs the homes by it
 	loadsAt     time.Time
+	plannedAt   time.Time          // when the projects were last planned (see assign.go)
+	shares      map[string]float64 // what a full 5-hour window holds of each account's week, measured
+	sharesAt    time.Time
 }
 
 var delegate = pluginapi.SchedulerPickResponse{DelegateBuiltin: pluginapi.SchedulerBuiltinFillFirst, Handled: true}
@@ -113,6 +116,7 @@ func (e *Engine) recompute(now time.Time) {
 		if acc.NoFable {
 			delete(readings, quota.Fable)
 		}
+		e.noteRight(a.AuthFile, acc, e.snaps[a.AuthFile].Readings[quota.Main], readings[quota.Main], now)
 		snaps[a.AuthFile] = policy.Snapshot{Readings: readings, Unavailable: e.credentials[a.AuthFile].unavailable, Why: e.credentials[a.AuthFile].why, NoFiveHour: acc.NoFiveHour,
 			Weight: probe.WeightOf(acc.Plan.Name)}
 	}
@@ -268,6 +272,8 @@ func (e *Engine) Tick() {
 	if e.loadsDue(now) {
 		e.refreshLoads(now)
 	}
+	e.refreshHomes(now)
+	e.alertRights(now)
 	e.save()
 }
 

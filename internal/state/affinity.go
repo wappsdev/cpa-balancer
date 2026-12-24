@@ -25,13 +25,17 @@ type Home struct {
 	Since   time.Time `json:"since"`
 	Last    time.Time `json:"last"`           // when a request last used it
 	Fill    *Fill     `json:"fill,omitempty"` // set when fill chose the account
+	// Now: the plan needs the account's room used now, so running sessions move here at once.
+	Now bool `json:"now,omitempty"`
 }
 
-// Fill is what fill saw of an account when it put a project there: when its week resets and the
-// room it had under its cap, in percent.
+// Fill is what fill saw of an account when it put a project there: when its unused room is lost
+// (its week resets, or, with Right, its reset right ends first) and the room it had under its cap,
+// in percent.
 type Fill struct {
 	ResetsAt time.Time `json:"resets_at"`
 	Room     float64   `json:"room"`
+	Right    bool      `json:"right,omitempty"`
 }
 
 // Affinity is what the balancer remembers about projects: their homes, and the pins set on the page.

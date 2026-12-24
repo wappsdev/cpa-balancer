@@ -21,7 +21,7 @@ const (
 	ReasonFolderPinFallback  = "folder_pin_fallback"  // the folder's pinned account is full or held back
 	ReasonSessionPinFallback = "session_pin_fallback" // the session's pinned account is full or held back
 	ReasonNoProject          = "no_project"           // no project found: CPA's own order
-	ReasonFill               = "fill"                 // fill placed the project: its account resets first and has room
+	ReasonFill               = "fill"                 // fill placed the project: its account's week is lost first and has room
 	ReasonRunning            = "running"              // the project moved on, but a running session stays where it started
 )
 
@@ -286,6 +286,11 @@ func (e *Engine) place(b quota.Bucket, id, root, folder, project string, candida
 	for _, a := range e.cfg.Accounts {
 		if usable(a.AuthFile) {
 			others = append(others, a.AuthFile)
+		}
+	}
+	if e.cfg.Fill.Enabled { // a detour too spends the room that is lost first
+		if account := e.best(e.fillFirst(others, now), b, now); account != "" {
+			return use(account, fallback)
 		}
 	}
 	if account := e.best(others, b, now); account != "" {

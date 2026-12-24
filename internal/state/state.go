@@ -31,6 +31,10 @@ type Account struct {
 	NoFable          bool           `json:"no_fable,omitempty"`      // nor a Fable weekly limit
 	Resets           []Reset        `json:"resets,omitempty"`        // the last weekly resets seen, the oldest first
 	LoginAlerted     bool           `json:"login_alerted,omitempty"` // the owner was told this login failed; cleared when it recovers
+	// ResetRight is the last moment an unused reset right can be used (set on the page). Using one
+	// sets the week's use back to 0, so until then the use of this account costs nothing.
+	ResetRight *time.Time `json:"reset_right,omitempty"`
+	RightAlert int        `json:"right_alert,omitempty"` // how many times the owner was told to use it
 }
 
 type Change struct {
