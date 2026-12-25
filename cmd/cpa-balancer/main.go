@@ -46,7 +46,6 @@ import (
 	"github.com/wappsdev/cpa-balancer/internal/engine"
 	"github.com/wappsdev/cpa-balancer/internal/history"
 	"github.com/wappsdev/cpa-balancer/internal/outlook"
-	"github.com/wappsdev/cpa-balancer/internal/readsock"
 	"github.com/wappsdev/cpa-balancer/internal/transcripts"
 	"github.com/wappsdev/cpa-balancer/internal/usage"
 	"github.com/wappsdev/cpa-balancer/internal/viewcache"
