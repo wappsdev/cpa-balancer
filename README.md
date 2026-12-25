@@ -809,8 +809,65 @@ Under CPA's management API, at `/v0/management/plugins/cpa-balancer`, with CPA's
 | POST | `/rebalance` | body `{"apply": false}` (the default) answers with the plan, `{"apply": true}` carries it out: `{"applied", "pinned", "plan": [{"project", "from", "to"}], "accounts": [{"account", "state", "share", "projects"}]}`: every project without a folder pin, `from == to` for one that stays; `accounts` says how each account took part (`usable`, `detour` or `full`, its share of the room, the projects left on it) |
 | GET | `/credentials` | the Claude credentials CPA lists |
 
+## Read socket
+
+A program of the same user reads the balancer without CPA's management key, which can change CPA: the
+plugin answers four reads on a Unix socket beside the state file,
+`~/.cli-proxy-api/cpa-balancer/read.sock` by default, from version 0.3.0 on.
+
+```bash
+curl -s --unix-socket ~/.cli-proxy-api/cpa-balancer/read.sock http://balancer/usage
+```
+
+| Path | |
+|---|---|
+| `/usage` | the small view below |
+| `/status`, `/outlook`, `/history?range=24h\|7d\|30d\|90d` | the same bodies as the management API's, from the same kept views |
+
+`/usage` holds no address and no auth file name:
+
+```json
+{
+  "generated_at": "2026-12-01T10:00:00Z",
+  "accounts": [{
+    "provider": "claude", "name": "alpha", "held": false,
+    "windows": [
+      {"minutes": 10080, "used": 61, "cap": 98, "ends": "2026-12-03T12:00:00Z", "per_hour": 1.1},
+      {"minutes": 300, "used": 40, "cap": 95, "ends": "2026-12-01T13:00:00Z", "per_hour": 20}
+    ],
+    "reset_right": "2026-12-05T08:00:00Z",
+    "projects": [{"name": "shop", "active": true, "folders": ["-Users-me-Projects-shop"]}]
+  }],
+  "ahead": [{"provider": "claude", "minutes": 10080, "used": 65, "verdict": "out",
+    "runs_out": "2026-12-02T06:00:00Z", "refill": "beta", "refill_at": "2026-12-02T16:00:00Z"}]
+}
+```
+
+- `held`: CPA gives the account no work now. `cap`: where work moves to another account; the week's is the
+  final cap, after every reserve is released. A window without `ends` does not run. The Fable limit is not in
+  it (`/status` has it).
+- `per_hour` is percent an hour with idle hours counted: over the last 24 hours for the week, over the window
+  so far for the 5 hours (and for a week without 2 hours of history). Absent when neither can tell.
+- `projects` work where they are pinned, else at their home, else where they were served last; `active` ones
+  had use in the last 5 hours. `folders` are Claude Code's names of the project's directories, worktrees too.
+- `ahead` looks at all accounts together, as `/outlook` does (see "Look-ahead"); empty with one account.
+
+Who can read, and what:
+
+- The folder must be this user's and 0700, or the socket does not open; the socket is 0600. The kernel is asked
+  who connected, and another user is not served.
+- Only `GET` of these four paths is answered. The socket has a route table of its own, so no route that
+  changes something can be reached through it. A read has no body.
+- A request may take 5 seconds to arrive and 30 to answer, its header 4 KB (net/http reads up to 4 KB more), one
+  request a connection, 16 connections at once; more wait.
+- It opens with the balancer's loop and is removed when CPA stops or replaces the plugin. A socket left by a
+  CPA that was killed is replaced; one that is served, or another file of that name, is left alone. When it
+  cannot open, the log says why once, the balancer goes on, and it is tried again every 30 seconds.
+- A socket's path holds 104 bytes on macOS (108 on Linux): with a longer `state_path` it does not open.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). The page bundles [uPlot](https://github.com/leeoniya/uPlot)
 (MIT, its license is `internal/web/assets/LICENSE`). The plugin builds against
-CLIProxyAPI's plugin API (MIT) and uses `gopkg.in/yaml.v3` (MIT and Apache-2.0).
+CLIProxyAPI's plugin API (MIT) and uses `gopkg.in/yaml.v3` (MIT and Apache-2.0) and
+`golang.org/x/sys` (BSD-3-Clause).

@@ -46,7 +46,9 @@ import (
 	"github.com/wappsdev/cpa-balancer/internal/engine"
 	"github.com/wappsdev/cpa-balancer/internal/history"
 	"github.com/wappsdev/cpa-balancer/internal/outlook"
+	"github.com/wappsdev/cpa-balancer/internal/readsock"
 	"github.com/wappsdev/cpa-balancer/internal/transcripts"
+	"github.com/wappsdev/cpa-balancer/internal/usage"
 	"github.com/wappsdev/cpa-balancer/internal/viewcache"
 	"github.com/wappsdev/cpa-balancer/internal/web"
 )
@@ -69,6 +71,7 @@ const (
 var (
 	statusView  = viewcache.New(viewTTL, viewMaxAge, time.Now, buildStatus)
 	outlookView = viewcache.New(viewTTL, viewMaxAge, time.Now, buildOutlook)
+	usageView   = viewcache.New(viewTTL, viewMaxAge, time.Now, buildUsage)
 )
 
 // invalidateViews drops the cached views. Every change the next status or outlook must show calls
@@ -76,6 +79,7 @@ var (
 func invalidateViews() {
 	statusView.Invalidate()
 	outlookView.Invalidate()
+	usageView.Invalidate() // built from the two above
 }
 
 // cachedView reads a cache; a failed build is logged here, and the caller answers the error.
@@ -320,7 +324,7 @@ func configure(req []byte) []byte {
 	invalidateViews() // the engine or the config error the views were built from may be gone
 	return ok(map[string]any{
 		"schema_version": pluginabi.SchemaVersion,
-		"metadata": pluginapi.Metadata{Name: web.PluginID, Version: "0.2.0", Author: "Adnan Kurt",
+		"metadata": pluginapi.Metadata{Name: web.PluginID, Version: "0.3.0", Author: "Adnan Kurt",
 			GitHubRepository: "https://github.com/wappsdev/cpa-balancer"},
 		"capabilities": map[string]bool{"scheduler": true, "scheduler_across_priorities": true,
 			"usage_plugin": true, "management_api": true, "model_registrar": true, "request_interceptor": true},
@@ -542,6 +546,34 @@ func buildOutlook() (any, error) {
 	return both, err
 }
 
+// Usage is the small view of the read socket (see package usage).
+func (pluginAPI) Usage() (any, error) { return cachedView("usage", usageView) }
+
+func buildUsage() (any, error) {
+	v, err := cachedView("status", statusView)
+	if err != nil {
+		return nil, err
+	}
+	status, built := v.(engine.View)
+	_, _, rec, _ := loaded()
+	if !built || rec == nil {
+		return nil, errors.New("not configured")
+	}
+	now := time.Now()
+	day, err := rec.Query("24h", now)
+	if err != nil {
+		return nil, err
+	}
+	// Without a look-ahead the accounts are still told; cachedView logged why there is none.
+	var ahead *outlook.Both
+	if o, err := cachedView("outlook", outlookView); err == nil {
+		if both, ok := o.(outlook.Both); ok {
+			ahead = &both
+		}
+	}
+	return usage.Build(status, day, ahead, now), nil
+}
+
 func (a pluginAPI) Run() any {
 	safeTick()
 	invalidateViews()
@@ -585,9 +617,11 @@ func installed() *engine.Engine {
 func loop(done chan struct{}) {
 	ticker := time.NewTicker(tickInterval)
 	defer ticker.Stop()
+	serveReads(done)
 	for {
 		select {
 		case <-ticker.C:
+			serveReads(done)
 			safeTick()
 		case <-done:
 			return
@@ -615,6 +649,7 @@ func shutdown() {
 	if done != nil {
 		close(done)
 	}
+	stopReads()
 	if e != nil {
 		e.Shutdown()
 	}
