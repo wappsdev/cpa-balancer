@@ -753,8 +753,8 @@ CPA's `unavailable` flag covers a refused login, a cooldown and a quota error al
 | CPA says | The page shows |
 |---|---|
 | `disabled: true` | `disabled in CPA` (only this one is called disabled) |
-| status message `invalid grant`, `invalid_grant` | `needs a new login (refresh token refused)` |
-| status message `unauthorized` | `needs a new login (rejected as unauthorized)` |
+| status message with `invalid grant`, `invalid_grant`, `refresh token invalid` or `refresh token expired` | `needs a new login (refresh token refused)` |
+| status message `unauthorized`, alone or with a reason in brackets | `needs a new login (rejected as unauthorized)` |
 | status message `token expired` | `token expired and CPA could not refresh it` |
 | `next_retry_after` in the future | `cooldown until 15:30 (quota exhausted)`; the date is added when it is not today |
 | anything else | `unavailable in CPA`, with CPA's message in brackets |

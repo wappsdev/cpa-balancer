@@ -25,9 +25,10 @@ func describeUnavailable(f pluginapi.HostAuthFileEntry, now time.Time) (why stri
 	msg := strings.TrimSpace(f.StatusMessage)
 	low := strings.ToLower(msg)
 	switch {
-	case strings.Contains(low, "invalid grant") || strings.Contains(low, "invalid_grant"):
+	case strings.Contains(low, "invalid grant") || strings.Contains(low, "invalid_grant") ||
+		strings.Contains(low, "refresh token invalid") || strings.Contains(low, "refresh token expired"):
 		return "needs a new login (refresh token refused)", true
-	case low == "unauthorized":
+	case low == "unauthorized" || strings.HasPrefix(low, "unauthorized ("):
 		return "needs a new login (rejected as unauthorized)", true
 	case low == "token expired":
 		return "token expired and CPA could not refresh it", false
